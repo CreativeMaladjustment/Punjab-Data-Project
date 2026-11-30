@@ -65,7 +65,7 @@ import json
 import math
 
 import psycopg2
-from flask import Flask, abort, redirect, render_template, request, session, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
 from markupsafe import Markup
 
 from b2 import load_b2_accounts, presigned_image_url
@@ -422,6 +422,79 @@ app.config.update(
 DB_CONNECT_MAX_ATTEMPTS = 3  # short retry, not the pipeline's 5 -- a
 # dashboard request should fail fast and let the user reload, not hold a
 # serverless invocation open for a long backoff.
+
+
+# ---------------------------------------------------------------------------
+# Friendly error pages. A paused/unreachable database used to surface as
+# Flask's bare "Internal Server Error"; the real cause (psycopg2's
+# OperationalError, e.g. Supabase's "tenant/user ... not found" while a free
+# project is paused) only appeared in the server log. The details are logged,
+# never shown: they contain the pooler host and project ref.
+# ---------------------------------------------------------------------------
+
+def _wants_json():
+    return request.is_json or request.path.endswith("/notes")
+
+
+def _error_response(status, title, message, hint=None):
+    if _wants_json():
+        return jsonify({"error": message}), status
+    html = render_template(
+        "error.html", active=None, status=status, title=title, message=message, hint=hint
+    )
+    response = app.make_response((html, status))
+    if status == 503:
+        response.headers["Retry-After"] = "60"
+    return response
+
+
+@app.errorhandler(psycopg2.OperationalError)
+def handle_database_unavailable(exc):
+    detail = str(exc)
+    logger.error("Database unavailable on %s %s: %s", request.method, request.path, detail)
+    if "ENOTFOUND" in detail or "tenant/user" in detail:
+        title = "The database is paused"
+        message = (
+            "The project database isn't running right now. Supabase pauses free "
+            "projects after a period of inactivity."
+        )
+        hint = (
+            "If you manage this project, open the Supabase dashboard and restore the "
+            "project, wait a minute or two for it to start, then reload this page."
+        )
+    elif "timeout" in detail.lower() or "timed out" in detail.lower():
+        title = "The database is slow to respond"
+        message = "The database didn't answer in time. It may be busy or still starting up."
+        hint = "Wait a moment and reload the page."
+    else:
+        title = "The database is unavailable"
+        message = "The page couldn't reach the project database."
+        hint = "Wait a moment and reload. If it keeps happening, the project may be paused or over its size limit."
+    return _error_response(503, title, message, hint)
+
+
+@app.errorhandler(psycopg2.errors.ReadOnlySqlTransaction)
+def handle_database_read_only(exc):
+    logger.error("Database is read-only on %s %s: %s", request.method, request.path, exc)
+    return _error_response(
+        503,
+        "The database is read-only",
+        "Your change couldn't be saved because the database is read-only, which Supabase "
+        "does when a project is over its size limit.",
+        "Nothing was lost on the page, but the change was not saved. Free up space in the "
+        "database (see SUPABASE_STORAGE.md) and try again.",
+    )
+
+
+@app.errorhandler(500)
+def handle_internal_error(exc):
+    # Unexpected errors: Flask has already logged the traceback.
+    return _error_response(
+        500,
+        "Something went wrong",
+        "The page hit an unexpected error.",
+        "Try reloading. If it keeps happening, let the project maintainer know what you were doing.",
+    )
 
 
 def _dashboard_password():

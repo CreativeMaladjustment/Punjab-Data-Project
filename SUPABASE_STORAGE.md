@@ -120,5 +120,48 @@ pg_restore --data-only --table=page_ocr_text -d <db> punjab-db-20261028T142428Z.
 - Schedule the **Database inventory** workflow (or run it weekly by hand) so growth is seen
   before the limit.
 
+## 7. Keep-awake check
+
+Supabase pauses a free project after about 7 days without activity. While most schedules are
+off, the **Keep Supabase awake** workflow (`keep-supabase-awake.yml`, daily at 12:17 UTC) is what
+generates that activity, and it tells you when it can't.
+
+**What it checks.** Two independent checks, each of which must positively confirm a database read:
+
+1. **The app:** `GET /healthz/db` on the Vercel site, which runs one tiny read-only query. It must
+   answer HTTP 200 with `{"ok": true}`. A redirect, a login page, the "database is paused" 503
+   page or any other answer is a failure (redirects are deliberately not followed).
+2. **Supabase directly (optional):** a read through Supabase's REST API with the anon key. It
+   keeps the project awake even when Vercel is down, and separates "Vercel is down" from "the
+   project is paused". It runs only if the repository secrets `SUPABASE_URL` and
+   `SUPABASE_ANON_KEY` exist (Settings -> Secrets and variables -> Actions -> *Repository*
+   secrets; environment secrets such as those in `b2-upload` are not visible to it). Without
+   them the step is skipped with a notice. Decision: it is optional and off until you add the
+   secrets, so the workflow needs no environment approval and works as before without them.
+
+**When it fails.** The job fails and a GitHub issue labelled `keep-awake` is opened (or commented
+on if one is already open). The next passing run closes it by itself.
+
+**Runbook**
+1. Open the issue and the linked run; the summary says which check failed.
+   - *App check failed with 503*, and the direct check passed: the database is up, so the app or
+     its connection settings are the problem (check the Vercel deployment and `SUPABASE_DB_URL`).
+   - *Both failed*, or *the direct check failed*: the project is probably paused.
+2. Restore the project in the Supabase dashboard (project page -> **Restore project**) and wait a
+   minute or two. Supabase only keeps a paused free project restorable for a limited time (check
+   their docs for the current window), so don't leave it.
+3. Run **Keep Supabase awake** again from the Actions tab. When it passes, the issue closes.
+4. If no run has happened for more than a day or two, GitHub may have **disabled the schedule**:
+   it switches scheduled workflows off after 60 days with no commits to the repository. Open the
+   workflow in the Actions tab and press **Enable workflow**. Nothing inside a workflow can detect
+   this, so it is worth glancing at the Actions tab now and then if the repository goes quiet.
+
+**Testing the alert path.** Run the workflow by hand with `test_failure` ticked: it fails on
+purpose and opens the issue. Run it again normally: it passes and closes the issue.
+
+**Not adopted:** a Vercel Cron entry in `vercel.json` hitting `/healthz/db`. It would keep working
+if GitHub disabled the schedule, and can be added later; it is not needed while this check
+alerts on failure.
+
 See also: `CANONICAL.md` (the canonical layer these tables feed), `ARCHITECTURE.md` /
 `DECISIONS.md` (D-021 on the free-tier infrastructure choice).

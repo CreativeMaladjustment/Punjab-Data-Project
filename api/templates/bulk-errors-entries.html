@@ -21,6 +21,7 @@
     {{ '{:,}'.format(total) }} entr{{ 'y' if total == 1 else 'ies' }}
     · field <strong>{{ field }}</strong>
     · <a href="{{ url_for('bulk_errors', field=back_field) }}">← back to bulk errors</a>
+    · <a href="{{ url_for('qc_index', pattern_field=(field if field in qc_pattern_fields else ''), pattern_q=label) }}">step through in QC →</a>
   </p>
   <table class="ent">
     <tr><th>Page</th><th>#</th><th>Title</th>{% if field != 'title' %}<th>{{ field }}</th>{% endif %}{% if field == 'date' %}<th>date_iso</th><th>status</th><th>estimated window</th>{% endif %}<th>Source</th><th>Open</th></tr>

@@ -484,8 +484,15 @@ CLAIM_NEXT_PAGE_SQL = """
             OR (le.status = 'failed'
                 AND le.claimed_at < now() - %(claim_timeout)s * interval '1 second'
                 AND (NOT le.content_failure OR le.attempt_count < %(max_attempts)s))
+            OR (%(reprocess_only)s AND le.id IS NOT NULL
+                AND (le.status <> 'claimed' OR le.claimed_at < now() - %(claim_timeout)s * interval '1 second'))
           )
-          AND (NOT %(reprocess_only)s OR le.reprocess_requested_at IS NOT NULL)
+          AND (NOT %(reprocess_only)s OR EXISTS (
+            SELECT 1 FROM llm_extractions req
+            WHERE req.page_id = p.id
+              AND req.reprocess_requested_at IS NOT NULL
+              AND req.model_tag <> 'human:review'
+          ))
           AND (
             %(source_model_tag)s IS NULL
             OR EXISTS (
@@ -519,6 +526,15 @@ CLAIM_NEXT_PAGE_SQL = """
             OR (llm_extractions.status = 'failed'
                 AND llm_extractions.claimed_at < now() - %(claim_timeout)s * interval '1 second'
                 AND (NOT llm_extractions.content_failure OR llm_extractions.attempt_count < %(max_attempts)s))
+            OR (%(reprocess_only)s
+                AND (llm_extractions.status <> 'claimed'
+                     OR llm_extractions.claimed_at < now() - %(claim_timeout)s * interval '1 second')
+                AND EXISTS (
+                    SELECT 1 FROM llm_extractions req
+                    WHERE req.page_id = llm_extractions.page_id
+                      AND req.reprocess_requested_at IS NOT NULL
+                      AND req.model_tag <> 'human:review'
+                ))
         )
         RETURNING page_id
     )
@@ -560,8 +576,14 @@ PENDING_EXISTS_SQL = """
             OR le.status = 'claimed'
             OR (le.status = 'failed'
                 AND (NOT le.content_failure OR le.attempt_count < %(max_attempts)s))
+            OR (%(reprocess_only)s AND le.id IS NOT NULL)
           )
-          AND (NOT %(reprocess_only)s OR le.reprocess_requested_at IS NOT NULL)
+          AND (NOT %(reprocess_only)s OR EXISTS (
+            SELECT 1 FROM llm_extractions req
+            WHERE req.page_id = p.id
+              AND req.reprocess_requested_at IS NOT NULL
+              AND req.model_tag <> 'human:review'
+          ))
           AND (
             %(source_model_tag)s IS NULL
             OR EXISTS (

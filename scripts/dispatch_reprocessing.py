@@ -119,10 +119,16 @@ def main():
         queue = []
 
     mapping = load_model_options()
+    fallback_model = os.environ.get("REPROCESS_FALLBACK_MODEL", "gemini-3.1-flash-lite").strip()
+    fallback_target = mapping.get(fallback_model)
     failures = 0
     busy_cache = {}
     for model_tag, waiting in queue:
         target = mapping.get(model_tag)
+        via_fallback = False
+        if target is None and fallback_target is not None:
+            target = fallback_target
+            via_fallback = True
         if target is None:
             print(f"SKIP {model_tag}: no reprocessing workflow runs this model ({waiting} waiting).")
             lines.append(f"| {model_tag} | {waiting} | skipped: no workflow runs this model |")

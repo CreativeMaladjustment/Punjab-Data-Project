@@ -25,14 +25,18 @@ MAX_NOTE_CHARS = 2000
 
 
 def fetch_reprocess_note(db_connection, page_id, model_tag):
-    """The reviewer's note for the pending reprocess of (page_id, model_tag), or None.
-    db_connection is the calling script's own connection context manager. Never raises:
-    a failure to read the note must not stop the page from being extracted."""
+    """The reviewer's note for a pending reprocess on page_id, or None.
+    Prefers (page_id, model_tag) when present, falling back to any pending
+    non-human reprocess_requested_at on page_id so cross-model redos (#192)
+    still receive the reviewer's feedback. Never raises."""
     try:
         with db_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 "SELECT reprocess_note FROM llm_extractions "
-                "WHERE page_id = %s AND model_tag = %s AND reprocess_requested_at IS NOT NULL",
+                "WHERE page_id = %s AND reprocess_requested_at IS NOT NULL "
+                "  AND model_tag <> 'human:review' "
+                "ORDER BY (model_tag = %s) DESC, reprocess_requested_at DESC "
+                "LIMIT 1",
                 (page_id, model_tag),
             )
             row = cur.fetchone()

@@ -51,6 +51,22 @@ jobs:
     timeout-minutes: 60
     environment: b2-upload
     steps:
+      - name: Check required secrets
+        env:
+          PAID_KEY: ${{ secrets.GEMINI_PAID_API_KEY }}
+          FREE_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [[ -z "${PAID_KEY// }" && -z "${FREE_KEY// }" ]]; then
+            msg="Workflow cannot run right now because both GEMINI_PAID_API_KEY and GEMINI_API_KEY are missing or blank in the b2-upload environment."
+            echo "::error::$msg"
+            echo "## Benchmark blocked" >> "$GITHUB_STEP_SUMMARY"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [[ -z "${PAID_KEY// }" ]]; then
+            echo "::warning::GEMINI_PAID_API_KEY is blank or missing in b2-upload; falling back to GEMINI_API_KEY."
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

@@ -67,6 +67,7 @@ import time
 import psycopg2
 import requests
 from psycopg2.extras import Json
+from reprocess_support import REPROCESS_ONLY, fetch_reprocess_note, with_reviewer_note
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 TEXT_MODEL = os.environ["TEXT_MODEL"]
@@ -228,17 +229,17 @@ CLAIM_NEXT_OCR_PAGE_SQL = """
               SELECT 1 FROM page_ocr_text pot2
               WHERE pot2.page_id = p.id AND pot2.status = 'success'
           )
-          """ + ("""AND NOT EXISTS (
+          """ + ("""AND (le.reprocess_requested_at IS NOT NULL OR NOT EXISTS (
               SELECT 1 FROM llm_extractions any_le
               WHERE any_le.page_id = p.id
                 AND any_le.status = 'success'
                 AND any_le.model_tag <> ALL(ARRAY['gemma-4-31b-it', 'gemma-4-26b-a4b-it']::text[])
-          )""" if PROCESS_OCR_ONLY_PAGES else """AND NOT EXISTS (
+          ))""" if PROCESS_OCR_ONLY_PAGES else """AND (le.reprocess_requested_at IS NOT NULL OR NOT EXISTS (
               SELECT 1 FROM llm_extractions primary_le
               WHERE primary_le.page_id = p.id
                 AND primary_le.model_tag = %(primary_model_tag)s
                 AND primary_le.status = 'success'
-          )""") + """
+          ))""") + """
           AND (
             le.id IS NULL
             OR (le.status = 'claimed'
@@ -247,6 +248,7 @@ CLAIM_NEXT_OCR_PAGE_SQL = """
                 AND le.claimed_at < now() - %(claim_timeout)s * interval '1 second'
                 AND (NOT le.content_failure OR le.attempt_count < %(max_attempts)s))
           )
+          AND (NOT %(reprocess_only)s OR le.reprocess_requested_at IS NOT NULL)
         ORDER BY COALESCE(ol.max_ocr_length, 0) """ + ("DESC" if PRIORITIZE_LARGE_PAGES else "ASC") + """ NULLS LAST, random()
         LIMIT 1
         FOR UPDATE OF p SKIP LOCKED
@@ -290,18 +292,19 @@ PENDING_EXISTS_OCR_SQL = """
               SELECT 1 FROM page_ocr_text pot
               WHERE pot.page_id = p.id AND pot.status = 'success'
           )
-          AND NOT EXISTS (
+          AND (le.reprocess_requested_at IS NOT NULL OR NOT EXISTS (
               SELECT 1 FROM llm_extractions primary_le
               WHERE primary_le.page_id = p.id
                 AND primary_le.model_tag = %(primary_model_tag)s
                 AND primary_le.status = 'success'
-          )
+          ))
           AND (
             le.id IS NULL
             OR le.status = 'claimed'
             OR (le.status = 'failed'
                 AND (NOT le.content_failure OR le.attempt_count < %(max_attempts)s))
           )
+          AND (NOT %(reprocess_only)s OR le.reprocess_requested_at IS NOT NULL)
     )
 """
 
@@ -420,6 +423,9 @@ def claim_next_ocr_page():
         "model_tag": MODEL_TAG,
         "model": f"textparse:{TEXT_MODEL}",
         "primary_model_tag": PRIMARY_MODEL_TAG,
+        # True only for a REPROCESS_ONLY run: claim just the extractions a QC
+        # reviewer flagged for reprocessing -- see reprocess_support.py.
+        "reprocess_only": REPROCESS_ONLY,
         "claim_timeout": CLAIM_TIMEOUT_SECONDS,
         "max_attempts": MAX_ATTEMPTS_PER_PAGE,
     }
@@ -557,7 +563,7 @@ def _coerce_to_entry_list(parsed):
     return result
 
 
-def parse_page_text(ocr_text, context=""):
+def parse_page_text(ocr_text, context="", reviewer_note=None):
     """The text-only analog of extract_with_llm.py's extract_page(): same
     JSON-array-of-entries contract, same _coerce_to_entry_list recovery, but
     the model reads a transcription instead of an image -- no `images` key,
@@ -567,7 +573,7 @@ def parse_page_text(ocr_text, context=""):
         f"{OLLAMA_HOST}/api/generate",
         json={
             "model": TEXT_MODEL,
-            "system": TEXT_PARSE_SYSTEM_PROMPT,
+            "system": with_reviewer_note(TEXT_PARSE_SYSTEM_PROMPT, reviewer_note),
             "prompt": f"OCR transcription of this page:\n\n{ocr_text}\n\n"
                       "Output the JSON array for this page only.",
             "stream": False,
@@ -727,7 +733,12 @@ def process_ocr_page(claim):
     print(f"  page {page_no}: parsing OCR text from {claim['ocr_source_tag']} ({len(claim['ocr_text'])} chars)")
     raw_text = None
     try:
-        entries, raw_text = parse_page_text(claim["ocr_text"], context=context)
+        # A page a reviewer sent back for reprocessing carries their note; tell the
+        # model what was wrong the first time (None for a normal first attempt).
+        reviewer_note = fetch_reprocess_note(db_connection, page_id, MODEL_TAG)
+        if reviewer_note:
+            print(f"    reprocessing with reviewer note: {reviewer_note[:200]!r}")
+        entries, raw_text = parse_page_text(claim["ocr_text"], context=context, reviewer_note=reviewer_note)
         for entry in entries:
             entry.setdefault("source_folder", folder)
             entry.setdefault("source_pdf", stem)

@@ -83,6 +83,7 @@ import psycopg2
 import requests
 from botocore.config import Config
 from psycopg2.extras import Json
+from reprocess_support import REPROCESS_ONLY, fetch_reprocess_note, with_reviewer_note
 
 # Configure logging for GitHub Actions visibility
 # Only set our logger to INFO, not root (to avoid verbose dependency logs)
@@ -484,6 +485,7 @@ CLAIM_NEXT_PAGE_SQL = """
                 AND le.claimed_at < now() - %(claim_timeout)s * interval '1 second'
                 AND (NOT le.content_failure OR le.attempt_count < %(max_attempts)s))
           )
+          AND (NOT %(reprocess_only)s OR le.reprocess_requested_at IS NOT NULL)
           AND (
             %(source_model_tag)s IS NULL
             OR EXISTS (
@@ -559,6 +561,7 @@ PENDING_EXISTS_SQL = """
             OR (le.status = 'failed'
                 AND (NOT le.content_failure OR le.attempt_count < %(max_attempts)s))
           )
+          AND (NOT %(reprocess_only)s OR le.reprocess_requested_at IS NOT NULL)
           AND (
             %(source_model_tag)s IS NULL
             OR EXISTS (
@@ -607,6 +610,9 @@ def claim_next_page():
             # actually extracted structured data from yet) shouldn't look
             # "already covered" to gemini-3.1/3.5-flash-lite's own default run.
             "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
+            # True only for a REPROCESS_ONLY run: claim just the extractions a QC
+            # reviewer flagged for reprocessing -- see reprocess_support.py.
+            "reprocess_only": REPROCESS_ONLY,
         }
         logger.debug(f"[claim_next_page] Parameters prepared: {len(params)} keys")
 
@@ -839,7 +845,7 @@ def _gemini_post(body, context):
         raise RuntimeError(f"Gemini response had no text candidate: {json.dumps(payload)[:2000]}") from exc
 
 
-def gemini_generate(image_bytes, context=""):
+def gemini_generate(image_bytes, context="", reviewer_note=None):
     """The structured-extraction call: JSON mode, schema-constrained
     prompt. Returns (entries, raw_text); raises with .raw_text attached on
     a parse/shape failure, same contract as extract_with_llm.py's
@@ -849,7 +855,7 @@ def gemini_generate(image_bytes, context=""):
 
     b64 = base64.b64encode(image_bytes).decode()
     body = {
-        "system_instruction": {"parts": [{"text": GEMINI_SYSTEM_PROMPT}]},
+        "system_instruction": {"parts": [{"text": with_reviewer_note(GEMINI_SYSTEM_PROMPT, reviewer_note)}]},
         "contents": [{
             "parts": [
                 {"inline_data": {"mime_type": "image/webp", "data": b64}},
@@ -1128,7 +1134,12 @@ def process_page(clients, claim):
             ocr_rate_limited = getattr(exc, "gemini_rate_limited", False)
             print(f"WARNING: full-page OCR failed for {context}: {exc}")
             db_save_page_ocr_failure(page_id, GEMINI_MODEL, MODEL_TAG, str(exc))
-        entries, raw_text = gemini_generate(image_bytes, context=context)
+        # A page a reviewer sent back for reprocessing carries their note; tell the
+        # model what was wrong the first time (None for a normal first attempt).
+        reviewer_note = fetch_reprocess_note(db_connection, page_id, MODEL_TAG)
+        if reviewer_note:
+            print(f"    reprocessing with reviewer note: {reviewer_note[:200]!r}")
+        entries, raw_text = gemini_generate(image_bytes, context=context, reviewer_note=reviewer_note)
         for entry in entries:
             entry.setdefault("source_folder", folder)
             entry.setdefault("source_pdf", stem)

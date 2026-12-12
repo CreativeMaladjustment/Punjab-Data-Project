@@ -1895,13 +1895,8 @@ def fetch_pagecount_values(conn, column, kind, limit=500):
         return [{"value": v, "n": n} for v, n in cur.fetchall()]
 
 
-def fetch_bulk_entries(conn, field, canonical=None, raw=None, exact_column=None, exact_value=None, limit=100, offset=0):
-    """Entries behind a group/variant/title, each with ids for linking to the
-    parsed (/qc-canonical/<page_id>) and raw (/qc/<page_id>) views.
-    Exactly one of canonical (all variants of a canonical value), raw (one
-    spelling) or exact_column/exact_value (one exact title or price string,
-    column in JUNK_COLUMNS) selects the rows.
-    Returns (rows, total)."""
+def _bulk_entries_selector(field, canonical=None, raw=None, exact_column=None, exact_value=None):
+    """Build (from_where_sql, params, shown_col_sql, label) for bulk-errors queries."""
     base = sql.SQL("""
         FROM catalogue_entries_canonical cec
         {join}
@@ -1917,21 +1912,30 @@ def fetch_bulk_entries(conn, field, canonical=None, raw=None, exact_column=None,
         else:
             q = base.format(join=sql.SQL(""), cond=col + sql.SQL(" = %s"))
             params = (exact_value,)
-        shown = col
-    elif field in BULK_VALUE_FIELDS and canonical is not None:
+        return q, params, col, exact_value
+    if field in BULK_VALUE_FIELDS and canonical is not None:
         col = sql.SQL("cec.{}").format(sql.Identifier(field))
         q = base.format(
             join=sql.SQL("JOIN field_value_map m ON m.field = %s AND m.raw_value = ") + col,
             cond=sql.SQL("m.canonical_value = %s"))
-        params = (field, canonical)
-        shown = col
-    elif field in BULK_VALUE_FIELDS and raw is not None:
+        return q, (field, canonical), col, canonical
+    if field in BULK_VALUE_FIELDS and raw is not None:
         col = sql.SQL("cec.{}").format(sql.Identifier(field))
         q = base.format(join=sql.SQL(""), cond=col + sql.SQL(" = %s"))
-        params = (raw,)
-        shown = col
-    else:
-        raise ValueError("no selector")
+        return q, (raw,), col, raw
+    raise ValueError("no selector")
+
+
+def fetch_bulk_entries(conn, field, canonical=None, raw=None, exact_column=None, exact_value=None, limit=100, offset=0):
+    """Entries behind a group/variant/title, each with ids for linking to the
+    parsed (/qc-canonical/<page_id>) and raw (/qc/<page_id>) views.
+    Exactly one of canonical (all variants of a canonical value), raw (one
+    spelling) or exact_column/exact_value (one exact title or price string,
+    column in JUNK_COLUMNS) selects the rows.
+    Returns (rows, total)."""
+    q, params, shown, _label = _bulk_entries_selector(
+        field, canonical=canonical, raw=raw, exact_column=exact_column, exact_value=exact_value
+    )
 
     with conn.cursor() as cur:
         cur.execute(sql.SQL("SELECT COUNT(*) ") + q, params)
@@ -1950,6 +1954,94 @@ def fetch_bulk_entries(conn, field, canonical=None, raw=None, exact_column=None,
                 row.update(date_iso=r[5], date_status=r[6], date_est_from=r[7], date_est_to=r[8])
             rows.append(row)
     return rows, total
+
+
+def flag_bulk_entries_for_reprocessing(
+    conn, field, canonical=None, raw=None, exact_column=None, exact_value=None, note=""
+):
+    """Flag every eligible page's winning extraction behind a bulk-errors
+    selector for reprocessing (same semantics as apply_qc_verdict('needs_reprocessing')).
+    Skips human:review, excluded pages, non-success/claimed rows, and extractions
+    already queued for reprocessing. Returns {"flagged": int, "skipped": int}."""
+    q, params, _shown, label = _bulk_entries_selector(
+        field, canonical=canonical, raw=raw, exact_column=exact_column, exact_value=exact_value
+    )
+    col_label = exact_column or field
+    clean_note = (note or "").strip() or (
+        f"Bulk flagged from /bulk-errors ({col_label} = {label!r}). "
+        f"Check {col_label} on this page and re-read the printed value."
+    )
+
+    with conn.cursor() as cur:
+        cur.execute(sql.SQL("SELECT count(DISTINCT cec.page_id) ") + q, params)
+        total_pages = cur.fetchone()[0]
+
+        # Select through pages + llm_extractions with FOR UPDATE SKIP LOCKED
+        # so we never race a worker that just claimed a row.
+        cur.execute(
+            sql.SQL("""
+                WITH matched_pages AS (
+                    SELECT DISTINCT cec.page_id, cec.source_extraction_id
+                    """) + q + sql.SQL("""
+                      AND cec.source_extraction_id IS NOT NULL
+                )
+                SELECT le.id
+                FROM matched_pages mp
+                JOIN pages p ON p.id = mp.page_id
+                JOIN llm_extractions le ON le.id = mp.source_extraction_id
+                WHERE p.excluded_at IS NULL
+                  AND le.model_tag <> %s
+                  AND le.status = 'success'
+                  AND le.reprocess_requested_at IS NULL
+                FOR UPDATE OF le SKIP LOCKED
+            """),
+            params + (HUMAN_MODEL_TAG,),
+        )
+        extraction_ids = [r[0] for r in cur.fetchall()]
+        if not extraction_ids:
+            conn.rollback()
+            return {"flagged": 0, "skipped": total_pages}
+
+        cur.execute(
+            """
+            INSERT INTO llm_extraction_previous (extraction_id, raw_text, entry_count, entries)
+            SELECT le.id, le.raw_text, count(ce.id),
+                   COALESCE(jsonb_agg(to_jsonb(ce) - 'id' - 'extraction_id' - 'created_at'
+                                      ORDER BY ce.entry_index) FILTER (WHERE ce.id IS NOT NULL), '[]'::jsonb)
+            FROM llm_extractions le
+            LEFT JOIN catalogue_entries ce ON ce.extraction_id = le.id
+            WHERE le.id = ANY(%s)
+            GROUP BY le.id, le.raw_text
+            ON CONFLICT (extraction_id) DO UPDATE SET
+                snapshot_at = now(), raw_text = EXCLUDED.raw_text,
+                entry_count = EXCLUDED.entry_count, entries = EXCLUDED.entries
+            """,
+            (extraction_ids,),
+        )
+        cur.execute(
+            """
+            INSERT INTO qc_reviews (extraction_id, verdict, note)
+            SELECT id, 'needs_reprocessing', %s
+            FROM unnest(%s::bigint[]) AS id
+            """,
+            (clean_note, extraction_ids),
+        )
+        cur.execute(
+            """
+            UPDATE llm_extractions
+            SET status = 'failed',
+                content_failure = false,
+                claimed_at = now() - (%s + 1) * interval '1 second',
+                reprocess_requested_at = now(),
+                reprocess_note = %s
+            WHERE id = ANY(%s)
+            """,
+            (CLAIM_TIMEOUT_SECONDS, clean_note, extraction_ids),
+        )
+
+    conn.commit()
+    flagged = len(extraction_ids)
+    return {"flagged": flagged, "skipped": max(total_pages - flagged, 0)}
 
 
 def set_canonical_value(conn, field, canonical, new_value, raw_value=None):

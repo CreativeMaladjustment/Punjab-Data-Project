@@ -13,6 +13,23 @@
   .ent a:hover { text-decoration: underline; }
   .pager { display: flex; gap: 12px; margin-top: 20px; align-items: center; font-size: 13px; }
   .pager a { padding: 8px 14px; background: var(--border); color: var(--ink); text-decoration: none; border-radius: 4px; }
+  .reprocess-bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); border: 1px solid var(--border); padding: 10px 14px; margin-bottom: 16px;
+  }
+  .reprocess-bar input[type="text"] {
+    flex: 1 1 260px; font: 400 13px/1 "IBM Plex Sans", sans-serif; color: var(--ink);
+    background: var(--input-bg); padding: 8px 10px; border: 1px solid var(--input-border);
+  }
+  .reprocess-btn {
+    font: 500 13px/1 "IBM Plex Sans", sans-serif; padding: 9px 14px;
+    background: var(--brick); color: var(--panel); border: none; cursor: pointer;
+  }
+  .reprocess-btn:hover { background: var(--brick-hover); }
+  .reprocess-notice {
+    background: var(--green-bg); color: var(--green); border: 1px solid var(--border);
+    padding: 10px 14px; margin-bottom: 16px; font-size: 13px;
+  }
 {% endblock %}
 {% block content %}
 <main>
@@ -23,6 +40,28 @@
     · <a href="{{ url_for('bulk_errors', field=back_field) }}">← back to bulk errors</a>
     · <a href="{{ url_for('qc_index', pattern_field=(field if field in qc_pattern_fields else ''), pattern_q=label) }}">step through in QC →</a>
   </p>
+  {% if flagged is not none %}
+  <div class="reprocess-notice">
+    Flagged <strong>{{ '{:,}'.format(flagged) }}</strong> page{{ '' if flagged == 1 else 's' }} for reprocessing
+    {% if skipped %}({{ '{:,}'.format(skipped) }} skipped — already queued, claimed, or human:review){% endif %}.
+    <a href="{{ url_for('reprocessing') }}">View reprocessing queue →</a>
+  </div>
+  {% endif %}
+  {% if total > 0 %}
+  <form class="reprocess-bar" method="post" action="{{ url_for('bulk_errors_reprocess') }}"
+        onsubmit="return confirm('Mark all eligible pages across these {{ '{:,}'.format(total) }} entries for reprocessing?');">
+    {% if exact_column is not none %}
+      <input type="hidden" name="col" value="{{ exact_column }}">
+      <input type="hidden" name="exact" value="{{ exact }}">
+    {% else %}
+      <input type="hidden" name="field" value="{{ field }}">
+      {% if canonical is not none %}<input type="hidden" name="canonical" value="{{ canonical }}">{% endif %}
+      {% if raw is not none %}<input type="hidden" name="raw" value="{{ raw }}">{% endif %}
+    {% endif %}
+    <input type="text" name="note" placeholder="Optional note sent to the model on reprocessing (e.g. what to fix)...">
+    <button type="submit" class="reprocess-btn">Mark all matching pages for reprocessing</button>
+  </form>
+  {% endif %}
   <table class="ent">
     <tr><th>Page</th><th>#</th><th>Title</th>{% if field != 'title' %}<th>{{ field }}</th>{% endif %}{% if field == 'date' %}<th>date_iso</th><th>status</th><th>estimated window</th>{% endif %}<th>Source</th><th>Open</th></tr>
     {% for r in rows %}

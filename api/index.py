@@ -82,6 +82,7 @@ from queries import (
     apply_page_exclusion,
     apply_qc_verdict,
     fetch_bulk_entries,
+    flag_bulk_entries_for_reprocessing,
     fetch_junk_summary,
     fetch_junk_values,
     fetch_pagecount_summary,
@@ -1705,7 +1706,49 @@ def bulk_errors_entries():
         back_field=back_field, label=label, rows=rows, total=total, page=page,
         page_size=BULK_ENTRIES_PAGE_SIZE, canonical=canonical, raw=raw,
         exact_column=exact_column, exact=exact,
+        flagged=request.args.get("flagged", type=int),
+        skipped=request.args.get("skipped", type=int),
         qc_pattern_fields=QC_PATTERN_FIELDS)
+
+
+@app.route("/bulk-errors/reprocess", methods=["POST"])
+@login_required
+def bulk_errors_reprocess():
+    field = request.form.get("field", "")
+    canonical = request.form.get("canonical")
+    raw = request.form.get("raw")
+    exact_column = request.form.get("col")
+    exact = request.form.get("exact")
+    note = request.form.get("note", "").strip()
+    if exact_column is not None:
+        if (exact_column not in JUNK_COLUMNS and exact_column not in PAGE_COUNT_COLUMNS) or exact is None:
+            abort(400)
+    elif field not in BULK_VALUE_FIELDS or (canonical is None and raw is None):
+        abort(400)
+    conn = db_connect()
+    try:
+        counts = flag_bulk_entries_for_reprocessing(
+            conn, field, canonical=canonical, raw=raw,
+            exact_column=exact_column, exact_value=exact, note=note,
+        )
+    finally:
+        conn.close()
+    safe_field = (
+        next((c for c in JUNK_COLUMNS if c == exact_column), None)
+        or next((c for c in PAGE_COUNT_COLUMNS if c == exact_column), None)
+        if exact_column is not None
+        else next(f for f in BULK_VALUE_FIELDS if f == field)
+    )
+    return redirect(url_for(
+        "bulk_errors_entries",
+        field=(None if exact_column is not None else safe_field),
+        canonical=canonical,
+        raw=raw,
+        col=(safe_field if exact_column is not None else None),
+        exact=exact,
+        flagged=counts["flagged"],
+        skipped=counts["skipped"],
+    ))
 
 
 @app.route("/bulk-errors/map", methods=["POST"])

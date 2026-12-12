@@ -8,25 +8,31 @@ and [SCHEMA_DESIGN.md](SCHEMA_DESIGN.md)).
 
 ## 1. GIS tooling (printing & publishing geography)
 
-### Recommended open-source stack
-1. **QGIS** (desktop, GPL):
-   - Connects directly to Supabase Postgres (or imports CSV/GeoJSON exports) without
-     any license fee.
-   - Strong support for **origin–destination flow lines** (`pubcity` → `pcity`
-     weighted by entry count / copies), graduated symbols by city, and time-sliced
-     layers by `quarter`.
-2. **Python (`geopandas` + `shapely` + `folium` / `kepler.gl`)**:
-   - Best for reproducible distance calculations (haversine / great-circle distance
-     between publisher city and printer city) and scripted charts.
+### Primary choice: Python GIS stack
+Start with Python rather than a desktop app so distance calculations, flow maps,
+and longitudinal slices by `quarter` are scripted, repeatable, and easy to re-run
+as data quality improves:
 
-### ArcGIS license status
-- [ ] Follow up on Professor Emmett Davis's check with Biology / IT regarding campus
-  ArcGIS availability. (QGIS covers the same workflows with zero licensing friction.)
+- **`geopandas` + `shapely` + `pyproj`**: great-circle / geodesic distances
+  (`pubcity` → `pcity`), spatial joins, and GeoJSON/Parquet exports.
+- **`folium` or `lonboard` / `matplotlib`**: interactive web maps (flow lines
+  weighted by entry count or `copies`) and static publication figures.
+- **Direct Postgres input**: queries `catalogue_entries_canonical` / `entry_roles`
+  joined to `city_coordinates` (no manual CSV round-trips required).
+
+### Secondary / optional desktop viewers
+- **QGIS** (open-source desktop, GPL): useful later if you want ad-hoc visual
+  layering or print-layout styling on top of the GeoJSON/PostGIS layers.
+- **ArcGIS license check**:
+  - [ ] Follow up on Professor Emmett Davis's check with Biology / IT regarding
+    campus ArcGIS availability (optional — the Python GIS stack covers the
+    project's analytical needs with zero licensing friction).
 
 ### Prerequisite in the database
 - A small `city_coordinates (canonical_city text primary key, lat double precision, lon double precision, region text)`
   lookup table keyed on `field_value_map` canonical city names (`pubcity`, `pcity`)
-  so both QGIS and Python can join coordinates directly without re-geocoding.
+  so Python scripts can join coordinates and compute distances directly in SQL or
+  `geopandas` without re-geocoding.
 
 ---
 

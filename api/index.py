@@ -76,6 +76,7 @@ from queries import (
     BULK_VALUE_FIELDS,
     CATALOGUE_ENTRY_JSON_FIELDS,
     JUNK_COLUMNS,
+    QC_PATTERN_FIELDS,
     PAGE_COUNT_COLUMNS,
     PAGE_COUNT_KINDS,
     apply_page_exclusion,
@@ -797,6 +798,15 @@ def _parse_has_ditto():
     return request.values.get("has_ditto") in ("1", "true", "yes")
 
 
+def _parse_pattern_filter():
+    # Recurring-issue substring filter (issue #164): read from GET or POST.
+    q = (request.values.get("pattern_q") or "").strip()
+    field = request.values.get("pattern_field") or ""
+    if field not in QC_PATTERN_FIELDS:
+        field = ""
+    return q, field
+
+
 @app.route("/qc")
 @login_required
 def qc_index():
@@ -805,6 +815,7 @@ def qc_index():
     awaiting_extraction = _parse_awaiting_extraction()
     reprocessed = _parse_reprocessed()
     has_ditto = _parse_has_ditto()
+    pattern_q, pattern_field = _parse_pattern_filter()
     conn = db_connect()
     try:
         # image_uploaded_at IS NOT NULL: a placeholder page with no image
@@ -815,12 +826,12 @@ def qc_index():
         # when set, additionally restrict to those subsets (see queries.py's
         # QC_FIRST_ID_SQL) -- lands on None (a 404 below) once that queue
         # is actually empty, rather than silently falling back to unfiltered.
-        first_id = fetch_qc_first_id(conn, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto)
+        first_id = fetch_qc_first_id(conn, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto, pattern_q=pattern_q, pattern_field=pattern_field)
     finally:
         conn.close()
     if first_id is None:
         abort(404)
-    return redirect(url_for("qc_page", page_id=first_id, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None), has_ditto=("1" if has_ditto else None)))
+    return redirect(url_for("qc_page", page_id=first_id, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None), has_ditto=("1" if has_ditto else None), pattern_q=(pattern_q or None), pattern_field=(pattern_field or None)))
 
 
 COMPARE_FIELDS = ["serial", "title", "author", "publisher", "date", "price", "copies"]
@@ -921,11 +932,12 @@ def qc_page(page_id):
     awaiting_extraction = _parse_awaiting_extraction()
     reprocessed = _parse_reprocessed()
     has_ditto = _parse_has_ditto()
+    pattern_q, pattern_field = _parse_pattern_filter()
     conn = db_connect()
     try:
-        data = fetch_qc_page(conn, page_id, model_tag, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto)
+        data = fetch_qc_page(conn, page_id, model_tag, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto, pattern_q=pattern_q, pattern_field=pattern_field)
         if data is not None:
-            page_rank, total_pages_available = fetch_qc_position(conn, page_id, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto)
+            page_rank, total_pages_available = fetch_qc_position(conn, page_id, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto, pattern_q=pattern_q, pattern_field=pattern_field)
     finally:
         conn.close()
     if data is None:
@@ -976,6 +988,9 @@ def qc_page(page_id):
         awaiting_extraction=awaiting_extraction,
         reprocessed=reprocessed,
         has_ditto=has_ditto,
+        pattern_q=pattern_q,
+        pattern_field=pattern_field,
+        qc_pattern_fields=QC_PATTERN_FIELDS,
         comparison_rows=comparison_rows,
         comparison_summary=comparison_summary,
         catalogue_fields=CATALOGUE_ENTRY_FIELDS,
@@ -1013,6 +1028,7 @@ def qc_goto():
     awaiting_extraction = _parse_awaiting_extraction()
     reprocessed = _parse_reprocessed()
     has_ditto = _parse_has_ditto()
+    pattern_q, pattern_field = _parse_pattern_filter()
     model_tag = request.args.get("model_tag") or None
     try:
         rank = int(request.args.get("n", ""))
@@ -1020,13 +1036,13 @@ def qc_goto():
         abort(400)
     conn = db_connect()
     try:
-        page_id = fetch_qc_id_at_rank(conn, rank, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto)
+        page_id = fetch_qc_id_at_rank(conn, rank, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto, pattern_q=pattern_q, pattern_field=pattern_field)
     finally:
         conn.close()
     if page_id is None:
         abort(404)
     return redirect(
-        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None), has_ditto=("1" if has_ditto else None))
+        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None), has_ditto=("1" if has_ditto else None), pattern_q=(pattern_q or None), pattern_field=(pattern_field or None))
     )
 
 
@@ -1064,6 +1080,7 @@ def qc_verdict():
     awaiting_extraction = _parse_awaiting_extraction()
     reprocessed = _parse_reprocessed()
     has_ditto = _parse_has_ditto()
+    pattern_q, pattern_field = _parse_pattern_filter()
     if extraction_id is None or verdict not in ("approved", "needs_reprocessing", "notes_saved"):
         abort(400)
     if verdict == "notes_saved" and not note:
@@ -1074,7 +1091,7 @@ def qc_verdict():
         # apply_qc_verdict() returns the next page_id to navigate to, along with
         # the model_tag to use. It uses needs_review, not_extracted, and awaiting_extraction to apply
         # the same filters as the current QC view when finding the next page.
-        result, page_id, model_tag = apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, model_tag=form_model_tag, reprocessed=reprocessed, has_ditto=has_ditto)
+        result, page_id, model_tag = apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, model_tag=form_model_tag, reprocessed=reprocessed, has_ditto=has_ditto, pattern_q=pattern_q, pattern_field=pattern_field)
     finally:
         conn.close()
     if result == "not_found":
@@ -1094,7 +1111,7 @@ def qc_verdict():
         # No more pages available in the current filter, redirect to QC home
         return redirect(url_for("qc_home"))
     return redirect(
-        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None), has_ditto=("1" if has_ditto else None))
+        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None), has_ditto=("1" if has_ditto else None), pattern_q=(pattern_q or None), pattern_field=(pattern_field or None))
     )
 
 
@@ -1150,8 +1167,9 @@ def qc_exclude():
         # data.any_claimed in qc.html), so reaching this is a narrow
         # timing window, not the expected path.
         abort(409)
+    pattern_q, pattern_field = _parse_pattern_filter()
     return redirect(
-        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), reprocessed=("1" if _parse_reprocessed() else None), has_ditto=("1" if _parse_has_ditto() else None))
+        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), reprocessed=("1" if _parse_reprocessed() else None), has_ditto=("1" if _parse_has_ditto() else None), pattern_q=(pattern_q or None), pattern_field=(pattern_field or None))
     )
 
 
@@ -1269,8 +1287,9 @@ def qc_save_edit():
         save_human_edit(conn, page_id, entries)
     finally:
         conn.close()
+    pattern_q, pattern_field = _parse_pattern_filter()
     return redirect(
-        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), reprocessed=("1" if _parse_reprocessed() else None), has_ditto=("1" if _parse_has_ditto() else None))
+        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), reprocessed=("1" if _parse_reprocessed() else None), has_ditto=("1" if _parse_has_ditto() else None), pattern_q=(pattern_q or None), pattern_field=(pattern_field or None))
     )
 
 
@@ -1685,7 +1704,8 @@ def bulk_errors_entries():
         "bulk-errors-entries.html", active="bulk_errors", field=shown_field,
         back_field=back_field, label=label, rows=rows, total=total, page=page,
         page_size=BULK_ENTRIES_PAGE_SIZE, canonical=canonical, raw=raw,
-        exact_column=exact_column, exact=exact)
+        exact_column=exact_column, exact=exact,
+        qc_pattern_fields=QC_PATTERN_FIELDS)
 
 
 @app.route("/bulk-errors/map", methods=["POST"])

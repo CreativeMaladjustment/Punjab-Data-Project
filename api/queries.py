@@ -716,7 +716,25 @@ CATALOGUE_ENTRY_INT_FIELDS = {"pdf_page", "printed_page", "serial"}
 CATALOGUE_ENTRY_BOOL_FIELDS = {"title_native"}
 CATALOGUE_ENTRY_JSON_FIELDS = {"flags"}
 
-# The nine queries below all embed filter logic for needs_review, not_extracted, awaiting_extraction, reprocessed and/or has_ditto.
+# Fields searchable by the QC recurring-pattern filter (issue #164).
+# Checked against this allowlist in Python; SQL uses static branches so
+# every QC_*_SQL query remains a static string literal.
+QC_PATTERN_FIELDS = (
+    "title", "author", "publisher", "pubcity", "printer", "pcity", "date", "notes", "section",
+)
+
+
+def _pattern_filter_params(pattern_q="", pattern_field=""):
+    """Normalize and escape (pattern_q, pattern_field) for static ILIKE ESCAPE '\\'."""
+    q = (pattern_q or "").strip()
+    field = pattern_field if pattern_field in QC_PATTERN_FIELDS else ""
+    if not q:
+        return {"pattern_like": "", "pattern_field": ""}
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return {"pattern_like": f"%{escaped}%", "pattern_field": field}
+
+
+# The queries below all embed filter logic for needs_review, not_extracted, awaiting_extraction, reprocessed, has_ditto, and/or pattern_like.
 # needs_review=True shows only pages with a non-human extraction that's either successful with no
 # qc_reviews verdict yet, or a capped content failure (content_failed_capped).
 # not_extracted=True shows only pages with no non-human extractions at all.
@@ -783,6 +801,21 @@ QC_FIRST_ID_SQL = r"""
             OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
           )
       ))
+      AND (%(pattern_like)s = '' OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            (%(pattern_field)s IN ('', 'title')     AND cec.title     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'author')    AND cec.author    ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'publisher') AND cec.publisher ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pubcity')   AND cec.pubcity   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'printer')   AND cec.printer   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pcity')     AND cec.pcity     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'date')      AND cec.date      ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'notes')     AND cec.notes     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'section')   AND cec.section   ILIKE %(pattern_like)s ESCAPE '\')
+          )
+      ))
 """
 
 QC_NEXT_ID_SQL = r"""
@@ -841,6 +874,21 @@ QC_NEXT_ID_SQL = r"""
             OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
           )
       ))
+      AND (%(pattern_like)s = '' OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            (%(pattern_field)s IN ('', 'title')     AND cec.title     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'author')    AND cec.author    ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'publisher') AND cec.publisher ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pubcity')   AND cec.pubcity   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'printer')   AND cec.printer   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pcity')     AND cec.pcity     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'date')      AND cec.date      ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'notes')     AND cec.notes     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'section')   AND cec.section   ILIKE %(pattern_like)s ESCAPE '\')
+          )
+      ))
 """
 
 QC_PREV_ID_SQL = r"""
@@ -897,6 +945,21 @@ QC_PREV_ID_SQL = r"""
             OR cec.pcity     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
             OR cec.publisher ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
             OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+          )
+      ))
+      AND (%(pattern_like)s = '' OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            (%(pattern_field)s IN ('', 'title')     AND cec.title     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'author')    AND cec.author    ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'publisher') AND cec.publisher ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pubcity')   AND cec.pubcity   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'printer')   AND cec.printer   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pcity')     AND cec.pcity     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'date')      AND cec.date      ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'notes')     AND cec.notes     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'section')   AND cec.section   ILIKE %(pattern_like)s ESCAPE '\')
           )
       ))
 """
@@ -965,6 +1028,21 @@ QC_POSITION_SQL = r"""
             OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
           )
       ))
+      AND (%(pattern_like)s = '' OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            (%(pattern_field)s IN ('', 'title')     AND cec.title     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'author')    AND cec.author    ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'publisher') AND cec.publisher ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pubcity')   AND cec.pubcity   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'printer')   AND cec.printer   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pcity')     AND cec.pcity     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'date')      AND cec.date      ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'notes')     AND cec.notes     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'section')   AND cec.section   ILIKE %(pattern_like)s ESCAPE '\')
+          )
+      ))
 """
 
 # Backs the "go to page N" jump: N is the same 1-indexed rank
@@ -1027,12 +1105,27 @@ QC_ID_AT_RANK_SQL = r"""
             OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
           )
       ))
+      AND (%(pattern_like)s = '' OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            (%(pattern_field)s IN ('', 'title')     AND cec.title     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'author')    AND cec.author    ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'publisher') AND cec.publisher ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pubcity')   AND cec.pubcity   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'printer')   AND cec.printer   ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'pcity')     AND cec.pcity     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'date')      AND cec.date      ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'notes')     AND cec.notes     ILIKE %(pattern_like)s ESCAPE '\')
+            OR (%(pattern_field)s IN ('', 'section')   AND cec.section   ILIKE %(pattern_like)s ESCAPE '\')
+          )
+      ))
     ORDER BY id
     OFFSET %(offset)s LIMIT 1
 """
 
 
-def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False):
+def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False, pattern_q="", pattern_field=""):
     """Everything the QC template needs for one page: its image location,
     every model_tag that has attempted it, the selected extraction (default:
     the first model_tag) and its entries, any existing human correction, the
@@ -1158,6 +1251,7 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
             "human_tag": HUMAN_MODEL_TAG,
             "max_attempts": MAX_ATTEMPTS_PER_PAGE,
             "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
+            **_pattern_filter_params(pattern_q, pattern_field),
         }
         cur.execute(QC_NEXT_ID_SQL, nav_params)
         (next_id,) = cur.fetchone()
@@ -1181,7 +1275,7 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
     }
 
 
-def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False):
+def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False, pattern_q="", pattern_field=""):
     """id of the first image-available, non-excluded page (optionally
     restricted to needs_review and/or not_extracted, or large_pages, see QC_FIRST_ID_SQL)
     -- backs qc_index()'s redirect to a real page to land on. Returns None if
@@ -1198,13 +1292,14 @@ def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_ex
                 "human_tag": HUMAN_MODEL_TAG,
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
+                **_pattern_filter_params(pattern_q, pattern_field),
             },
         )
         (first_id,) = cur.fetchone()
     return first_id
 
 
-def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False):
+def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False, pattern_q="", pattern_field=""):
     """(rank, total) of page_id among every image-available, non-excluded
     page, ordered by id -- backs the QC page's "page N of M" counter. rank
     counts pages with id <= page_id, so it's meaningful even though prev/next
@@ -1230,13 +1325,14 @@ def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, aw
                 "human_tag": HUMAN_MODEL_TAG,
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
+                **_pattern_filter_params(pattern_q, pattern_field),
             },
         )
         (rank, total) = cur.fetchone()
     return rank, total
 
 
-def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False):
+def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False, pattern_q="", pattern_field=""):
     """The page id at 1-indexed rank among the same ordered set
     fetch_qc_position() counts -- backs the QC page's "go to page N" jump.
     Returns None if rank is out of range (including rank < 1, since
@@ -1256,13 +1352,14 @@ def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awa
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
                 "offset": rank - 1,
+                **_pattern_filter_params(pattern_q, pattern_field),
             },
         )
         row = cur.fetchone()
     return row[0] if row else None
 
 
-def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not_extracted=False, awaiting_extraction=False, model_tag=None, reprocessed=False, has_ditto=False):
+def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not_extracted=False, awaiting_extraction=False, model_tag=None, reprocessed=False, has_ditto=False, pattern_q="", pattern_field=""):
     """Atomically validate and apply a QC verdict against extraction_id.
     Returns ("ok" | "not_found" | "claimed", next_page_id, model_tag) --
     next_page_id/model_tag are None unless the row was found. After recording
@@ -1396,6 +1493,7 @@ def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not
                 "human_tag": HUMAN_MODEL_TAG,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
+                **_pattern_filter_params(pattern_q, pattern_field),
             }
         )
         next_page_id = cur.fetchone()

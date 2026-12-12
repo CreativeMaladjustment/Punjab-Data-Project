@@ -223,6 +223,12 @@
     </div>
   </div>
 
+  {% if no_match_q %}
+  <div style="background: var(--brick-bg); color: var(--brick); border: 1px solid var(--border); padding: 10px 14px; margin-bottom: 16px; font-size: 13px;">
+    No pages matched <code>{{ no_match_q }}</code>{% if no_match_field %} in <strong>{{ no_match_field }}</strong>{% else %} in any field{% endif %}. Showing all pages instead.
+  </div>
+  {% endif %}
+
   <div class="qc-layout">
 
     <div class="scan-pane">

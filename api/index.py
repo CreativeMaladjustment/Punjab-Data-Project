@@ -816,6 +816,10 @@ def qc_index():
     reprocessed = _parse_reprocessed()
     has_ditto = _parse_has_ditto()
     pattern_q, pattern_field = _parse_pattern_filter()
+    no_match_q = (request.args.get("no_match_q") or "").strip()
+    no_match_field = request.args.get("no_match_field") or ""
+    if no_match_field not in QC_PATTERN_FIELDS:
+        no_match_field = ""
     conn = db_connect()
     try:
         # image_uploaded_at IS NOT NULL: a placeholder page with no image
@@ -827,10 +831,21 @@ def qc_index():
         # QC_FIRST_ID_SQL) -- lands on None (a 404 below) once that queue
         # is actually empty, rather than silently falling back to unfiltered.
         first_id = fetch_qc_first_id(conn, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto, pattern_q=pattern_q, pattern_field=pattern_field)
+        no_match = False
+        if first_id is None and pattern_q:
+            # Instead of a 404 dead end when a typed pattern matches nothing,
+            # fall back to the first page (keeping other active toggles if any,
+            # or unfiltered) and show a "no pages matched" banner.
+            first_id = fetch_qc_first_id(conn, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto)
+            if first_id is None:
+                first_id = fetch_qc_first_id(conn)
+            no_match = True
     finally:
         conn.close()
     if first_id is None:
         abort(404)
+    if no_match:
+        return redirect(url_for("qc_page", page_id=first_id, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None), has_ditto=("1" if has_ditto else None), no_match_q=pattern_q, no_match_field=(pattern_field or None)))
     return redirect(url_for("qc_page", page_id=first_id, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None), has_ditto=("1" if has_ditto else None), pattern_q=(pattern_q or None), pattern_field=(pattern_field or None)))
 
 
@@ -933,6 +948,10 @@ def qc_page(page_id):
     reprocessed = _parse_reprocessed()
     has_ditto = _parse_has_ditto()
     pattern_q, pattern_field = _parse_pattern_filter()
+    no_match_q = (request.args.get("no_match_q") or "").strip()
+    no_match_field = request.args.get("no_match_field") or ""
+    if no_match_field not in QC_PATTERN_FIELDS:
+        no_match_field = ""
     conn = db_connect()
     try:
         data = fetch_qc_page(conn, page_id, model_tag, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed, has_ditto=has_ditto, pattern_q=pattern_q, pattern_field=pattern_field)
@@ -990,6 +1009,8 @@ def qc_page(page_id):
         has_ditto=has_ditto,
         pattern_q=pattern_q,
         pattern_field=pattern_field,
+        no_match_q=no_match_q,
+        no_match_field=no_match_field,
         qc_pattern_fields=QC_PATTERN_FIELDS,
         comparison_rows=comparison_rows,
         comparison_summary=comparison_summary,
@@ -1029,6 +1050,10 @@ def qc_goto():
     reprocessed = _parse_reprocessed()
     has_ditto = _parse_has_ditto()
     pattern_q, pattern_field = _parse_pattern_filter()
+    no_match_q = (request.args.get("no_match_q") or "").strip()
+    no_match_field = request.args.get("no_match_field") or ""
+    if no_match_field not in QC_PATTERN_FIELDS:
+        no_match_field = ""
     model_tag = request.args.get("model_tag") or None
     try:
         rank = int(request.args.get("n", ""))
@@ -1081,6 +1106,10 @@ def qc_verdict():
     reprocessed = _parse_reprocessed()
     has_ditto = _parse_has_ditto()
     pattern_q, pattern_field = _parse_pattern_filter()
+    no_match_q = (request.args.get("no_match_q") or "").strip()
+    no_match_field = request.args.get("no_match_field") or ""
+    if no_match_field not in QC_PATTERN_FIELDS:
+        no_match_field = ""
     if extraction_id is None or verdict not in ("approved", "needs_reprocessing", "notes_saved"):
         abort(400)
     if verdict == "notes_saved" and not note:
@@ -1168,6 +1197,10 @@ def qc_exclude():
         # timing window, not the expected path.
         abort(409)
     pattern_q, pattern_field = _parse_pattern_filter()
+    no_match_q = (request.args.get("no_match_q") or "").strip()
+    no_match_field = request.args.get("no_match_field") or ""
+    if no_match_field not in QC_PATTERN_FIELDS:
+        no_match_field = ""
     return redirect(
         url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), reprocessed=("1" if _parse_reprocessed() else None), has_ditto=("1" if _parse_has_ditto() else None), pattern_q=(pattern_q or None), pattern_field=(pattern_field or None))
     )
@@ -1288,6 +1321,10 @@ def qc_save_edit():
     finally:
         conn.close()
     pattern_q, pattern_field = _parse_pattern_filter()
+    no_match_q = (request.args.get("no_match_q") or "").strip()
+    no_match_field = request.args.get("no_match_field") or ""
+    if no_match_field not in QC_PATTERN_FIELDS:
+        no_match_field = ""
     return redirect(
         url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), reprocessed=("1" if _parse_reprocessed() else None), has_ditto=("1" if _parse_has_ditto() else None), pattern_q=(pattern_q or None), pattern_field=(pattern_field or None))
     )

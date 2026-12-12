@@ -120,8 +120,30 @@ lightweight **entity + role** model on top of `field_value_map`:
 
 ---
 
-## Next step
-Run the read-only probe ([scripts/schema_169_probe.sql](scripts/schema_169_probe.sql)
-via `.github/workflows/schema-169-probe.yml`) to measure how often `reg`/`serial`,
-periodical indicators, and printer/publisher/author overlaps appear in the live
-canonical corpus before writing migrations.
+## Measured corpus baseline (2026-12-12)
+
+From `scripts/schema_169_probe.sql` (run `49002469518`) over
+`catalogue_entries_canonical` (**59,674 entries** across **22,428 pages**):
+
+| Area | Metric | Count | Share / Notes |
+|---|---|---:|---|
+| Record IDs | `has_reg` | 2,423 | 4.1% |
+| Record IDs | `has_serial` | 18,260 | 30.6% |
+| Record IDs | `has_both` | 2,372 | 4.0% (~69% have neither) |
+| Periodicals | `section` mentions periodical/journal/magazine/gazette/newspaper | 1,621 | 2.7% |
+| Periodicals | `title`/`edition`/`notes` issue markers (`vol.`, `no.`, `akhbar`, `risala`, etc.) | 5,680 | 9.5% |
+| Periodicals | Unresolved `title` is ditto | 0 | All resolved |
+| Role overlaps | Same `printer` and `publisher` on same entry | 2,840 | 4.8% |
+| Role overlaps | `publisher` is `"Author"` | 1,849 | 3.1% |
+| Role overlaps | `bookseller` mentioned in `publisher` or `notes` | 1,829 | 3.1% |
+| Role overlaps | `author` has role note (`(tr.)`, `(ed.)`, `(comp.)`) | 599 | 1.0% |
+| Role overlaps | Distinct normalized names appearing as **both** `printer` (8,516) and `publisher` (16,724) | 2,437 | ~28.6% of distinct printers |
+
+## Implementation plan
+1. **Migration 1 (`record_uid`):** Add `record_uid uuid` to `catalogue_entries` and
+   `catalogue_entries_canonical`, surface it in `canonical_entries_view`, and
+   backfill existing rows via `scripts/backfill_record_uid.sql` (kept out of the
+   migration to stay under Supabase's statement timeout).
+2. **Migration 2 (Periodicals & roles):** Add derived `publication_kind` /
+   `periodical_series` and `entities` / `entry_roles` on top of `record_uid` and
+   `field_value_map`.

@@ -140,6 +140,9 @@
   }
   .verdict-tag.approved { background: var(--green-bg); color: var(--green); }
   .verdict-tag.needs_reprocessing { background: var(--brick-bg); color: var(--brick); }
+  .verdict-tag.notes_saved { background: var(--tint); color: var(--body-text); }
+  .btn-notes { font: 500 13px/1 "IBM Plex Sans", sans-serif; padding: 11px 16px; background: transparent; color: var(--ink); border: 1px solid #c9bfae; cursor: pointer; }
+  .btn-notes:hover { background: var(--tint); }
   .history-when { font: 400 12px/1 "IBM Plex Mono", monospace; color: var(--muted); margin-bottom: 5px; }
   .history-note { font: 400 13px/1.6 "IBM Plex Sans", sans-serif; color: var(--body-text); }
   .muted-block { font: 400 13px/1.6 "IBM Plex Sans", sans-serif; color: var(--muted); }
@@ -296,6 +299,7 @@
             {% if data.extraction.status != 'claimed' %}
             <button type="submit" name="verdict" value="approved" class="btn-approve">Approved — don't reprocess</button>
             {% endif %}
+            <button type="submit" name="verdict" value="notes_saved" class="btn-notes" title="Save the note and stay on this page; the page remains in the needs-review queue">Save notes (not done)</button>
             {% if data.extraction.status != 'claimed' %}
             <button type="submit" name="verdict" value="needs_reprocessing" class="btn-reprocess">Needs reprocessing</button>
             <span class="verdict-help">{% if data.extraction.status == 'success' %}Reprocessing resets the extraction so a worker reclaims the page on its next run.{% else %}Mark for retry — resets the claim so a worker can attempt it again.{% endif %}</span>

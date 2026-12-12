@@ -734,7 +734,7 @@ QC_FIRST_ID_SQL = """
           AND le.model_tag <> %(human_tag)s
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
-                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id
+                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -770,7 +770,7 @@ QC_NEXT_ID_SQL = """
           AND le.model_tag <> %(human_tag)s
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
-                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id
+                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -806,7 +806,7 @@ QC_PREV_ID_SQL = """
           AND le.model_tag <> %(human_tag)s
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
-                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id
+                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -850,7 +850,7 @@ QC_POSITION_SQL = """
           AND le.model_tag <> %(human_tag)s
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
-                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id
+                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -890,7 +890,7 @@ QC_ID_AT_RANK_SQL = """
           AND le.model_tag <> %(human_tag)s
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
-                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id
+                SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -1213,6 +1213,12 @@ def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not
                 """,
                 {"extraction_id": extraction_id, "claim_timeout": CLAIM_TIMEOUT_SECONDS},
             )
+
+        if verdict == "notes_saved":
+            # Half-done review: stay on this page rather than advancing, and
+            # leave the extraction untouched (no reset, not counted as reviewed).
+            conn.commit()
+            return "ok", page_id, model_tag or db_model_tag
 
         # Find the next page to navigate to, using the same filters as the QC page
         cur.execute(

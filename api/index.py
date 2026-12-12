@@ -884,7 +884,9 @@ def qc_verdict():
     needs_review = _parse_needs_review()
     not_extracted = _parse_not_extracted()
     awaiting_extraction = _parse_awaiting_extraction()
-    if extraction_id is None or verdict not in ("approved", "needs_reprocessing"):
+    if extraction_id is None or verdict not in ("approved", "needs_reprocessing", "notes_saved"):
+        abort(400)
+    if verdict == "notes_saved" and not note:
         abort(400)
 
     conn = db_connect()

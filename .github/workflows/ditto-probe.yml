@@ -1,14 +1,11 @@
 name: Ditto probe (read-only, aggregate)
 
 # One-off probe for issue #164. Runs scripts/ditto_probe.sql (counts only) and
-# prints the result to the job summary. Runs on the PR that touches it, or
-# manually once it is on main. Safe to delete after #164 lands.
+# prints the result to the job summary. Manual only: the b2-upload environment
+# only allows runs from permitted branches, so trigger it from main.
+# Safe to delete after #164 lands.
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/ditto-probe.yml"
-      - "scripts/ditto_probe.sql"
   workflow_dispatch:
 
 permissions:

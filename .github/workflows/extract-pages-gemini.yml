@@ -216,6 +216,14 @@ on:
           comparison run.
         type: boolean
         default: false
+      reprocess_only:
+        description: >-
+          Work only through the reprocessing queue: pages whose extraction
+          (for the model chosen above) a QC reviewer marked "needs
+          reprocessing". New pages are skipped. The reviewer's note is passed
+          to the model's prompt. See REPROCESSING.md.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -263,6 +271,7 @@ jobs:
       GEMINI_MODEL: ${{ inputs.model || (github.event.schedule == '0 10,22 * * *' && 'gemini-3.5-flash-lite' || 'gemini-3.1-flash-lite') }}
       SOURCE_MODEL: ${{ inputs.source_model || '(none)' }}
       ALLOW_ALREADY_EXTRACTED: ${{ inputs.allow_already_extracted || false }}
+      REPROCESS_ONLY: ${{ inputs.reprocess_only || false }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -352,6 +361,7 @@ jobs:
       GEMINI_MODEL: ${{ inputs.model || (github.event.schedule == '0 0,6,12,18 * * *' && 'gemma-4-31b-it' || 'gemma-4-26b-a4b-it') }}
       SOURCE_MODEL: ${{ inputs.source_model || '(none)' }}
       ALLOW_ALREADY_EXTRACTED: ${{ inputs.allow_already_extracted || false }}
+      REPROCESS_ONLY: ${{ inputs.reprocess_only || false }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

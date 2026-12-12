@@ -159,6 +159,12 @@
           <div class="progress-card-value">{{ "{:,}".format(progress_summary.empty_extraction_approved) }}</div>
           <div class="progress-card-subtext">confirmed empty</div>
         </div>
+
+        <div class="progress-card">
+          <div class="progress-card-label">Marked for reprocessing</div>
+          <div class="progress-card-value">{{ "{:,}".format(progress_summary.marked_reprocessing) }}</div>
+          <div class="progress-card-subtext"><a href="{{ url_for('reprocessing') }}">view queue &rarr;</a></div>
+        </div>
       </div>
     </div>
     {% endif %}
@@ -234,6 +240,7 @@
             <span>{{ "{:,}".format(m.approved) }} reviewed &amp; approved</span>
             <span>{{ "{:,}".format(m.extraction_success) }} extracted</span>
             <span>{{ "{:,}".format(m.content_failed_capped) }} needs a person</span>
+            {% if m.reprocess_queued %}<span><a href="{{ url_for('reprocessing') }}">{{ "{:,}".format(m.reprocess_queued) }} queued for reprocessing</a></span>{% endif %}
             <span>{{ "{:,}".format(m.total_entries) }} entries</span>
           </div>
         </div>
@@ -261,6 +268,7 @@
             <th>Content failed</th>
             <th>Transient</th>
             <th>Claimed active / stale</th>
+            <th>Reprocess queued</th>
             <th>OCR attempted</th>
             <th>OCR success</th>
             <th>OCR failed</th>
@@ -276,13 +284,14 @@
             <td class="fail">{{ "{:,}".format(m.extraction_content_failed) }}</td>
             <td>{{ "{:,}".format(m.extraction_transient_failed) }}</td>
             <td>{{ m.extraction_claimed_active }} / {{ m.extraction_claimed_stale }}</td>
+            <td>{{ "{:,}".format(m.reprocess_queued) }}</td>
             <td>{{ "{:,}".format(m.ocr_attempted) }}</td>
             <td class="success">{{ "{:,}".format(m.ocr_success) if m.ocr_attempted else "—" }}</td>
             <td class="fail">{{ "{:,}".format(m.ocr_failed) if m.ocr_attempted else "—" }}</td>
             <td>{{ "{:,}".format(m.reviewed) }}</td>
           </tr>
           {% else %}
-          <tr><td colspan="10">No extraction runs recorded yet.</td></tr>
+          <tr><td colspan="11">No extraction runs recorded yet.</td></tr>
           {% endfor %}
         </tbody>
       </table>

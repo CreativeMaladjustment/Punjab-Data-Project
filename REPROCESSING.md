@@ -55,6 +55,24 @@ Hugging Face bake-offs). The model-to-workflow mapping is read from the workflow
   environment requires reviewers, each run waits for approval in the Actions tab.
 - To pause it, disable the workflow in the Actions tab, or comment out its `schedule:`.
 
+## Flagging pages in bulk: page counts (#167)
+
+The workflow **Flag page-count pages for reprocessing** (`flag-page-count-pages.yml`, manual)
+sends pages back whose entries have a page count (`10p.`, `#.p.`) in `title`, `publisher`,
+`author`, `printer`, `pubcity` or `pcity` (the **page counts** tab on Bulk errors shows the same
+matches). For each page it does what a reviewer's *Needs reprocessing* verdict does: keeps the old
+version for the comparison, records the verdict in `qc_reviews`, and flags the page's winning
+extraction with a note that names the entry and column ("entry 2 publisher "#.p.""). The daily
+dispatcher then redoes it with that note in the prompt.
+
+- Dry run by default; a real run needs `dry_run` unticked and `FLAG` typed.
+- `kinds`: `whole` (the whole value is a page count -- the real value was lost; default) or
+  `whole_and_suffix` (also text that merely ends in one, where stripping the suffix is usually enough).
+- `max_pages` (default 25, 0 = no limit): each redo costs a model call and database space; run it in
+  batches and read the previous-vs-current comparison on the first few.
+- Skips pages whose winner is a human correction or an OCR-only Gemma row, extractions a worker holds
+  or that are already waiting, and (unless `include_reprocessed`) ones already redone once.
+
 ## The Reprocessing page (`/reprocessing`)
 
 - **Queue** per model: waiting, in progress, reprocessed, awaiting re-review, sent back again.

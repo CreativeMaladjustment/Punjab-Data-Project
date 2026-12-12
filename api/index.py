@@ -76,11 +76,15 @@ from queries import (
     BULK_VALUE_FIELDS,
     CATALOGUE_ENTRY_JSON_FIELDS,
     JUNK_COLUMNS,
+    PAGE_COUNT_COLUMNS,
+    PAGE_COUNT_KINDS,
     apply_page_exclusion,
     apply_qc_verdict,
     fetch_bulk_entries,
     fetch_junk_summary,
     fetch_junk_values,
+    fetch_pagecount_summary,
+    fetch_pagecount_values,
     fetch_value_groups,
     save_canonical_entry_notes,
     set_canonical_value,
@@ -1592,6 +1596,22 @@ def bulk_errors():
     variants_only = request.args.get("all") != "1"
     conn = db_connect()
     try:
+        if field == "pagecount_junk":
+            # Page counts ("10p.", "#.p.") sitting in columns that aren't the page count.
+            # `pattern` is "<column>:<kind>", e.g. "publisher:whole".
+            pattern = request.args.get("pattern")
+            sel_column = sel_kind = None
+            if pattern is not None:
+                sel_column, _, sel_kind = pattern.partition(":")
+                if sel_column not in PAGE_COUNT_COLUMNS or sel_kind not in PAGE_COUNT_KINDS:
+                    abort(400)
+            return render_template(
+                "bulk-errors.html", active="bulk_errors", field=field,
+                fields=BULK_VALUE_FIELDS, summary=fetch_pagecount_summary(conn), pattern=pattern,
+                pattern_label=(f"{sel_column}: {PAGE_COUNT_KINDS[sel_kind][0].lower()}" if pattern else None),
+                junk_column=sel_column, pagecount_kind=sel_kind, junk_tabs=BULK_JUNK_TABS,
+                values=fetch_pagecount_values(conn, sel_column, sel_kind) if pattern else [],
+                groups=[], variants_only=variants_only)
         if field in BULK_JUNK_TABS:
             column = BULK_JUNK_TABS[field]
             patterns = JUNK_COLUMNS[column]
@@ -1604,7 +1624,7 @@ def bulk_errors():
                 "bulk-errors.html", active="bulk_errors", field=field,
                 fields=BULK_VALUE_FIELDS, summary=summary, pattern=pattern,
                 pattern_label=patterns[pattern][0] if pattern else None,
-                junk_column=column, junk_tabs=BULK_JUNK_TABS,
+                junk_column=column, pagecount_kind=None, junk_tabs=BULK_JUNK_TABS,
                 values=values, groups=[], variants_only=variants_only)
         if field not in BULK_VALUE_FIELDS:
             abort(400)
@@ -1615,7 +1635,7 @@ def bulk_errors():
         "bulk-errors.html", active="bulk_errors", field=field,
         fields=BULK_VALUE_FIELDS, groups=groups, variants_only=variants_only,
         summary=[], pattern=None, pattern_label=None, values=[],
-        junk_column=None, junk_tabs=BULK_JUNK_TABS)
+        junk_column=None, pagecount_kind=None, junk_tabs=BULK_JUNK_TABS)
 
 
 @app.route("/bulk-errors/entries")
@@ -1628,7 +1648,7 @@ def bulk_errors_entries():
     exact = request.args.get("exact")
     page = max(request.args.get("page", 1, type=int), 1)
     if exact_column is not None:
-        if exact_column not in JUNK_COLUMNS or exact is None:
+        if (exact_column not in JUNK_COLUMNS and exact_column not in PAGE_COUNT_COLUMNS) or exact is None:
             abort(400)
     elif field not in BULK_VALUE_FIELDS or (canonical is None and raw is None):
         abort(400)
@@ -1642,7 +1662,10 @@ def bulk_errors_entries():
         conn.close()
     if exact_column is not None:
         label, shown_field = exact, exact_column
-        back_field = next(t for t, c in BULK_JUNK_TABS.items() if c == exact_column)
+        # the tab the reviewer came from, when it says so; otherwise the column's own tab
+        back_field = request.args.get("tab")
+        if back_field != "pagecount_junk":
+            back_field = next((t for t, c in BULK_JUNK_TABS.items() if c == exact_column), "pagecount_junk")
     else:
         label = canonical if canonical is not None else raw
         shown_field = back_field = field

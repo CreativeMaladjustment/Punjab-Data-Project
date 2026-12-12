@@ -114,7 +114,8 @@ EXTRACTION_SUMMARY_SQL = """
         -- work the pipeline will still get to on its own.
         count(*) FILTER (
             WHERE le.status = 'failed' AND le.content_failure AND le.attempt_count < %(max_attempts)s
-        ) AS content_failed_retryable
+        ) AS content_failed_retryable,
+        count(*) FILTER (WHERE le.reprocess_requested_at IS NOT NULL) AS reprocess_queued
     FROM llm_extractions le
     JOIN pages p ON p.id = le.page_id
     WHERE le.model_tag <> %(human_tag)s AND p.excluded_at IS NULL
@@ -386,6 +387,19 @@ def fetch_progress_summary(conn, total_pages):
         cur.execute(PAGES_EMPTY_EXTRACTION_APPROVED_SQL, {"human_tag": HUMAN_MODEL_TAG, "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS)})
         (empty_extraction_approved,) = cur.fetchone()
 
+        cur.execute(
+            """
+            SELECT count(DISTINCT le.page_id)
+            FROM llm_extractions le
+            JOIN pages p ON p.id = le.page_id
+            WHERE le.reprocess_requested_at IS NOT NULL
+              AND le.model_tag <> %(human_tag)s
+              AND p.excluded_at IS NULL
+            """,
+            {"human_tag": HUMAN_MODEL_TAG},
+        )
+        (marked_reprocessing,) = cur.fetchone()
+
     return {
         "model_progress": model_progress,
         "not_processed": not_processed,
@@ -393,6 +407,7 @@ def fetch_progress_summary(conn, total_pages):
         "empty_extraction": empty_extraction,
         "empty_extraction_unreviewed": empty_extraction_unreviewed,
         "empty_extraction_approved": empty_extraction_approved,
+        "marked_reprocessing": marked_reprocessing,
     }
 
 
@@ -444,6 +459,7 @@ def fetch_dashboard_data(conn):
             "extraction_transient_failed": row["transient_failed"],
             "extraction_claimed_active": row["claimed_active"],
             "extraction_claimed_stale": row["claimed_stale"],
+            "reprocess_queued": row["reprocess_queued"],
             "reviewed": reviewed_by_model.get(tag, 0),
             "approved": approved_by_model.get(tag, 0),
             # Mirrors scripts/extraction_status.py's own "remaining"
@@ -480,6 +496,7 @@ def fetch_dashboard_data(conn):
                 "extraction_transient_failed": 0,
                 "extraction_claimed_active": 0,
                 "extraction_claimed_stale": 0,
+                "reprocess_queued": 0,
                 "reviewed": reviewed_by_model.get(tag, 0),
                 "approved": approved_by_model.get(tag, 0),
                 # No extraction attempted at all yet for this model (it

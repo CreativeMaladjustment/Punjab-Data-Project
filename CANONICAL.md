@@ -40,12 +40,15 @@ doesn't depend on rows that may be re-run or deleted.
 Within a priority the earliest successful attempt wins. Priority numbers are
 stored 1/2/3 in that order.
 
-**Keeping it current.** Triggers re-run the selection when an extraction is
-inserted/updated, and re-copy the entries (statement-level triggers on
-`catalogue_entries`) when the winner's entries change. `sync_canonical_entries(page)`
-does, in order: copy page-level data → delete + re-insert the page's canonical
-entries → `map_new_field_values` → `apply_catalogue_dates` → `infer_catalogue_dates`.
-`refresh_canonical_extractions()` re-ranks (all pages, or one) and then syncs.
+**Keeping it current.** Deferred constraint triggers (`DEFERRABLE INITIALLY DEFERRED`
+on `llm_extractions` and `catalogue_entries`, guarded per transaction by
+`app.canonical_synced_pages`) run at `COMMIT` time so a page is synced at most
+once per transaction even when a worker inserts entries one row at a time
+(issue #174). `sync_canonical_entries(page)` does, in order: copy page-level
+data → delete + re-insert the page's canonical entries → `map_new_field_values`
+→ `apply_catalogue_dates` → `infer_catalogue_dates` → `classify_canonical_entries`
+→ `populate_entry_roles`. `refresh_canonical_extractions()` re-ranks (all
+pages, or one) and then syncs.
 
 **Consequences worth knowing**
 - Canonical rows are rebuilt on every change — **never edit them directly.**

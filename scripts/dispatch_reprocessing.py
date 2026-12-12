@@ -23,7 +23,8 @@ import json
 import os
 import pathlib
 import re
-import subprocess
+# Only ever runs the fixed `gh` commands built below, with no shell.
+import subprocess  # nosec B404
 import sys
 
 import psycopg2
@@ -82,7 +83,10 @@ def load_model_options():
 
 
 def run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True)
+    # cmd is always a list starting with the literal "gh"; its variable parts (workflow file name,
+    # model option) come from the repository's own workflow files, never from user input, and no
+    # shell is involved.
+    return subprocess.run(cmd, capture_output=True, text=True)  # nosec B603
 
 
 def workflow_is_busy(filename):

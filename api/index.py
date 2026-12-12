@@ -433,6 +433,12 @@ DB_CONNECT_MAX_ATTEMPTS = 3  # short retry, not the pipeline's 5 -- a
 # never shown: they contain the pooler host and project ref.
 # ---------------------------------------------------------------------------
 
+def _log_safe(value, limit=300):
+    """A value for a log line with line breaks removed, so a crafted URL or error text can't
+    forge extra log entries."""
+    return str(value).replace("\r", " ").replace("\n", " ")[:limit]
+
+
 def _wants_json():
     return request.is_json or request.path.endswith("/notes")
 
@@ -452,7 +458,7 @@ def _error_response(status, title, message, hint=None):
 @app.errorhandler(psycopg2.OperationalError)
 def handle_database_unavailable(exc):
     detail = str(exc)
-    logger.error("Database unavailable on %s %s: %s", request.method, request.path, detail)
+    logger.error("Database unavailable on %s %s: %s", _log_safe(request.method), _log_safe(request.path), _log_safe(detail))
     if "ENOTFOUND" in detail or "tenant/user" in detail:
         title = "The database is paused"
         message = (
@@ -476,7 +482,7 @@ def handle_database_unavailable(exc):
 
 @app.errorhandler(psycopg2.errors.ReadOnlySqlTransaction)
 def handle_database_read_only(exc):
-    logger.error("Database is read-only on %s %s: %s", request.method, request.path, exc)
+    logger.error("Database is read-only on %s %s: %s", _log_safe(request.method), _log_safe(request.path), _log_safe(exc))
     return _error_response(
         503,
         "The database is read-only",

@@ -23,16 +23,25 @@ SELECT coalesce((yr / 10 * 10)::text, 'unknown') AS decade,
        count(DISTINCT source_pdf) AS pdfs
 FROM _drift_base GROUP BY 1 ORDER BY 1;
 
-\echo '== 1. Fill rate (% of entries with a non-empty value) per field and decade =='
+\echo '== 1. Fill rate (% of entries with a non-empty value) per field and decade (decades with >= min_entries entries) =='
+-- Decades with fewer than :min_entries entries (OCR'd bad years such as 1340 or 5410) are left out
+-- of sections 1-2: a 1-4 row "decade" would dominate the spread and jump columns with noise.
+\if :{?min_entries}
+\else
+\set min_entries 100
+\endif
 CREATE TEMP TABLE _drift_fill AS
 WITH ex AS (
     SELECT coalesce((b.yr / 10 * 10)::text, 'unknown') AS decade, e.key, e.value
     FROM _drift_base b
     CROSS JOIN LATERAL jsonb_each_text(to_jsonb(b)) e
-    WHERE e.key !~ '^date_(?!iso$)' AND e.key NOT IN ('id', 'page_id', 'entry_index', 'source_extraction_id', 'created_at',
+    WHERE coalesce((b.yr / 10 * 10)::text, 'unknown') IN
+              (SELECT coalesce((yr / 10 * 10)::text, 'unknown') FROM _drift_base
+               GROUP BY 1 HAVING count(*) >= :min_entries)
+      AND e.key !~ '^date_(?!iso$)' AND e.key NOT IN ('id', 'page_id', 'entry_index', 'source_extraction_id', 'created_at',
                         'yr', 'priority', 'model_tag')
 ),
-n AS (SELECT coalesce((yr / 10 * 10)::text, 'unknown') AS decade, count(*) AS n FROM _drift_base GROUP BY 1)
+n AS (SELECT coalesce((yr / 10 * 10)::text, 'unknown') AS decade, count(*) AS n FROM _drift_base GROUP BY 1 HAVING count(*) >= :min_entries)
 SELECT ex.key AS field, ex.decade,
        round(100.0 * count(*) FILTER (WHERE ex.value IS NOT NULL AND btrim(ex.value) NOT IN ('', 'null', '[]', 'false'))
              / n.n, 1) AS pct_filled

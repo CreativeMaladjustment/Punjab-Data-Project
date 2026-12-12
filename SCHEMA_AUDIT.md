@@ -81,6 +81,24 @@ topic / educ / method / format; and how often section headers fold in periodical
 wording. Paste the summary into #168 to complete task 2 (does the field set change across
 periods?).
 
+### 6.1 Results of the first run (about 60,000 canonical entries, 1860s–1940s)
+
+* **Fill rates are low in every decade** (most fields 20–50%; `section` empty on ~65–70% of
+  entries; `lang` ~26% in the 1920s). That points at header context not being carried across
+  pages (an extraction gap, cf. #166), not at the catalogue dropping columns.
+* **Fill rises steadily with the decade** (date 15% → 72%, copies 14% → 52%, format 5% → 48%
+  from the 1860s to the 1940s), consistent with the move from paragraph to table layouts.
+* **`reg` collapses in the 1920s** (6–9% in the 1870s–1900s, 0.7% in the 1920s, ~3% after),
+  matching the spreadsheet, where "Register" from 1920 is really a running serial.
+* **`method` falls** from 15–20% (1870s–1900s) to ~8% from the 1910s.
+* **Value messiness peaks in the 1910s–1930s**: 264 distinct `lang` values in the 1910s, and
+  over 1,000 distinct `format` values per decade — candidates for `field_value_map`.
+* **Periodical/bilingual wording in section headers** is concentrated in the 1910s–1930s
+  (511 / 478 / 305 periodical headers) — relevant to #169.
+* **Bad years**: a handful of entries land in 1340, 1350, 1690, 1980 and 5410 (likely Hijri
+  years or OCR errors in `quarter`/date). The probe now leaves decades under `min_entries`
+  (default 100) out of the fill-rate tables so they do not dominate the spread.
+
 ## 7. Questions for Prof. Davis
 
 1. What do **Vol** and **#** mean (microfiche reel/frame? volume of what?) and do they repeat

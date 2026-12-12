@@ -1712,3 +1712,27 @@ def bulk_errors_map():
 @app.route("/healthz")
 def healthz():
     return {"ok": True}
+
+
+@app.route("/healthz/db")
+def healthz_db():
+    """Database liveness for the keep-awake check (.github/workflows/keep-supabase-awake.yml).
+
+    Runs one tiny read-only query, which is the activity that keeps a free Supabase project
+    from pausing. Open to anyone (like the overview page) and returns nothing but an ok flag;
+    the exception text is logged, never sent. Never cached, so every call really reaches the
+    database. Unlike /healthz, a paused or unreachable database makes this a 503.
+    """
+    headers = {"Cache-Control": "no-store"}
+    try:
+        conn = db_connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM pages LIMIT 1")
+                cur.fetchall()
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 - any failure means "database not usable"
+        logger.error("Database health check failed: %s", _log_safe(exc))
+        return {"ok": False, "db": "unreachable"}, 503, headers
+    return {"ok": True, "db": "reachable"}, 200, headers

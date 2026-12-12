@@ -1,37 +1,127 @@
 name: Keep Supabase awake
 
-# Prevents Supabase's free tier from auto-pausing after 7 days of inactivity
-# while scheduled pipeline workflows are disabled (see SUPABASE_STORAGE.md).
+# Prevents Supabase's free tier from auto-pausing after 7 days of inactivity while the
+# scheduled pipeline workflows are mostly off (see SUPABASE_STORAGE.md), and tells you when it
+# can't. Two independent checks, each of which must positively confirm a database read:
 #
-# Curls the Vercel overview page (/), which runs a read-only Postgres query
-# (fetch_corpus_stats in api/queries.py) on every request (Cache-Control:
-# max-age=0). Needs no secrets or database writes, and doubles as a daily
-# uptime check for the Vercel deployment.
+#   1. The app:      GET https://punjab-data-project.vercel.app/healthz/db -- runs one tiny
+#      read-only query. It must answer HTTP 200 with {"ok": true}; a redirect, a login page,
+#      the friendly "database is paused" 503 page or any other answer fails the check.
+#   2. Supabase directly (optional): a PostgREST read with the anon key. It keeps the project
+#      awake even when Vercel is down, and tells a Vercel outage apart from a paused project.
+#      Runs only if the repository secrets SUPABASE_URL and SUPABASE_ANON_KEY exist; otherwise
+#      it is skipped with a notice.
 #
-# Note: GitHub automatically disables scheduled workflows in repositories with
-# no commits for 60 days — re-enable it from the Actions tab if that happens.
+# If either check fails, the job fails and an issue labelled "keep-awake" is opened (or
+# commented on); the next passing run closes it. Runbook: "Keep-awake check" in
+# SUPABASE_STORAGE.md.
+#
+# Note: GitHub automatically disables scheduled workflows in repositories with no commits for
+# 60 days. Nothing can detect that from inside the workflow -- see the runbook.
 
 on:
   schedule:
     - cron: "17 12 * * *" # daily at 12:17 UTC
   workflow_dispatch:
+    inputs:
+      test_failure:
+        description: "Force a failure, to check that the alert issue is opened (run again normally to close it)"
+        type: boolean
+        default: false
 
-permissions: {}
+permissions:
+  contents: read
+  issues: write  # to open / close the "keep-awake" alert issue
+
+concurrency:
+  group: keep-supabase-awake
+  cancel-in-progress: false
 
 jobs:
   ping:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      APP_URL: https://punjab-data-project.vercel.app
     steps:
-      - name: Ping live overview page
+      - name: Check the app reaches the database
+        id: app
+        continue-on-error: true
+        env:
+          TEST_FAILURE: ${{ inputs.test_failure }}
         run: |
-          status=$(curl -fsS \
-            --retry 3 \
-            --retry-delay 5 \
-            --retry-all-errors \
-            --max-time 30 \
-            -w "HTTP %{http_code} in %{time_total}s" \
-            -o /dev/null \
-            "https://punjab-data-project.vercel.app/")
-          echo "$status"
-          echo "Pinged https://punjab-data-project.vercel.app/ — $status" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$TEST_FAILURE" == "true" ]]; then
+            echo "Forced failure (test_failure input)." | tee -a failures.txt
+            exit 1
+          fi
+          # No -L: a redirect must count as failure, not be followed to a page that returns 200.
+          out=$(curl -sS --retry 3 --retry-delay 10 --retry-all-errors --max-time 30 \
+            -o body.json -w "%{http_code} %{redirect_url}" "$APP_URL/healthz/db" || true)
+          code=${out%% *}
+          redirect=${out#* }
+          [[ -n "$code" ]] || code=000
+          echo "App check: HTTP $code"
+          if [[ "$code" == "200" ]] && jq -e '.ok == true and .db == "reachable"' body.json >/dev/null 2>&1; then
+            echo "- App \`/healthz/db\`: OK (HTTP 200, database reachable)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          msg="App check failed: GET $APP_URL/healthz/db answered HTTP $code"
+          [[ -n "$redirect" ]] && msg="$msg (redirected to $redirect)"
+          [[ "$code" == "503" ]] && msg="$msg -- the database is probably paused or unreachable"
+          echo "$msg" | tee -a failures.txt
+          echo "- :x: $msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Ping Supabase directly
+        id: direct
+        if: always()
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [[ -z "$SUPABASE_URL" || -z "$SUPABASE_ANON_KEY" ]]; then
+            echo "::notice::Direct Supabase ping skipped: add repository secrets SUPABASE_URL and SUPABASE_ANON_KEY to enable it."
+            echo "- Direct Supabase ping: skipped (secrets not set)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          code=$(curl -sS --retry 3 --retry-delay 10 --retry-all-errors --max-time 30 \
+            -o /dev/null -w "%{http_code}" \
+            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            "$SUPABASE_URL/rest/v1/pages?select=id&limit=1" || true)
+          [[ -n "$code" ]] || code=000
+          echo "Direct Supabase check: HTTP $code"
+          if [[ "$code" == "200" ]]; then
+            echo "- Direct Supabase ping: OK (HTTP 200)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          msg="Direct Supabase check failed: REST read answered HTTP $code -- the project may be paused"
+          echo "$msg" | tee -a failures.txt
+          echo "- :x: $msg" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Checkout (for the report script)
+        if: always()
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Open or close the alert issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          APP_OUTCOME: ${{ steps.app.outcome }}
+          DIRECT_OUTCOME: ${{ steps.direct.outcome }}
+        run: |
+          if [[ "$APP_OUTCOME" == "success" && "$DIRECT_OUTCOME" == "success" ]]; then
+            OUTCOME=success DETAILS="" python3 scripts/keep_awake_report.py
+          else
+            OUTCOME=failure DETAILS="$(cat failures.txt 2>/dev/null || echo 'A check failed; see the run for details.')" \
+              python3 scripts/keep_awake_report.py
+          fi
+
+      - name: Fail the job if a check failed
+        if: steps.app.outcome == 'failure' || steps.direct.outcome == 'failure'
+        run: |
+          echo "A keep-awake check failed -- see the steps above." >&2
+          exit 1

@@ -150,6 +150,21 @@
     font: 500 11px/1 "IBM Plex Mono", monospace; letter-spacing: 0.08em; text-transform: uppercase;
     color: var(--muted); margin-bottom: 14px;
   }
+  .repro-banner { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13px; background: var(--tint-2); }
+  .repro-pill { font: 500 10.5px/1 "IBM Plex Mono", monospace; letter-spacing: 0.06em; text-transform: uppercase; padding: 4px 8px; border: 1px solid var(--border); background: var(--panel); }
+  .repro-pill.queued { color: var(--brick); border-color: var(--brick); }
+  .repro-pill.done { color: var(--green); border-color: var(--green); }
+  .repro-note { color: var(--body-text); }
+  .cmp-summary { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; margin-bottom: 12px; font-size: 13px; }
+  .cmp-summary strong { font-family: "IBM Plex Mono", monospace; }
+  .cmp-flag { color: var(--brick); font-weight: 500; }
+  table.compare { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.compare th { text-align: left; font: 500 10.5px/1 "IBM Plex Mono", monospace; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 8px 8px; border-bottom: 1px solid var(--border); }
+  table.compare td { padding: 6px 8px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
+  table.compare tr.row-added td { background: var(--green-bg); }
+  table.compare tr.row-removed td { background: var(--brick-bg); }
+  table.compare .was { color: var(--muted); text-decoration: line-through; margin-right: 4px; }
+  table.compare .now { font-weight: 500; }
 {% endblock %}
 {% block content %}
 <main>
@@ -160,20 +175,23 @@
       <div class="subtitle">{{ data.page.pcloud_folder }}/{{ data.page.pcloud_name }} &middot; page {{ data.page.page_no }} &middot; page id {{ data.page.id }}</div>
     </div>
     <div class="qc-nav">
-      {% if data.prev_id %}<a class="nav-btn" href="{{ url_for('qc_page', page_id=data.prev_id, model_tag=data.selected_tag, needs_review=('1' if needs_review else None), not_extracted=('1' if not_extracted else None), awaiting_extraction=('1' if awaiting_extraction else None)) }}">&larr; Prev</a>{% else %}<span class="nav-btn disabled">&larr; Prev</span>{% endif %}
-      <span class="pos-count">page {{ page_rank }} of {{ total_pages_available }}{% if needs_review %} needing review{% elif not_extracted %} with empty extractions{% elif awaiting_extraction %} awaiting extraction{% else %} with images{% endif %}</span>
-      {% if data.next_id %}<a class="nav-btn" href="{{ url_for('qc_page', page_id=data.next_id, model_tag=data.selected_tag, needs_review=('1' if needs_review else None), not_extracted=('1' if not_extracted else None), awaiting_extraction=('1' if awaiting_extraction else None)) }}">Next &rarr;</a>{% else %}<span class="nav-btn disabled">Next &rarr;</span>{% endif %}
+      {% if data.prev_id %}<a class="nav-btn" href="{{ url_for('qc_page', page_id=data.prev_id, model_tag=data.selected_tag, needs_review=('1' if needs_review else None), not_extracted=('1' if not_extracted else None), awaiting_extraction=('1' if awaiting_extraction else None), reprocessed=('1' if reprocessed else None)) }}">&larr; Prev</a>{% else %}<span class="nav-btn disabled">&larr; Prev</span>{% endif %}
+      <span class="pos-count">page {{ page_rank }} of {{ total_pages_available }}{% if needs_review %} needing review{% elif not_extracted %} with empty extractions{% elif awaiting_extraction %} awaiting extraction{% elif reprocessed %} reprocessed{% else %} with images{% endif %}</span>
+      {% if data.next_id %}<a class="nav-btn" href="{{ url_for('qc_page', page_id=data.next_id, model_tag=data.selected_tag, needs_review=('1' if needs_review else None), not_extracted=('1' if not_extracted else None), awaiting_extraction=('1' if awaiting_extraction else None), reprocessed=('1' if reprocessed else None)) }}">Next &rarr;</a>{% else %}<span class="nav-btn disabled">Next &rarr;</span>{% endif %}
       <form class="goto-form" method="get" action="{{ url_for('qc_goto') }}">
         {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
-        {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}
+        {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}{% if reprocessed %}<input type="hidden" name="reprocessed" value="1">{% endif %}
         {% if awaiting_extraction %}<input type="hidden" name="awaiting_extraction" value="1">{% endif %}
+        {% if reprocessed %}<input type="hidden" name="reprocessed" value="1">{% endif %}
         {% if data.selected_tag %}<input type="hidden" name="model_tag" value="{{ data.selected_tag }}">{% endif %}
         <input class="goto-input" type="number" name="n" min="1" max="{{ total_pages_available }}" placeholder="page #" required>
         <button type="submit" class="nav-btn">Go</button>
       </form>
-      <a class="nav-btn {{ 'active' if needs_review else '' }}" href="{{ url_for('qc_index', needs_review=(None if needs_review else '1'), not_extracted=None, awaiting_extraction=None) }}" title="Show only pages with a successful extraction still awaiting a verdict, or a capped content failure">{% if needs_review %}&check; {% endif %}Needs review only</a>
-      <a class="nav-btn {{ 'active' if not_extracted else '' }}" href="{{ url_for('qc_index', not_extracted=(None if not_extracted else '1'), needs_review=None, awaiting_extraction=None) }}" title="Show only pages with successful extractions that have no catalogue entries">{% if not_extracted %}&check; {% endif %}Empty extractions</a>
-      <a class="nav-btn {{ 'active' if awaiting_extraction else '' }}" href="{{ url_for('qc_index', awaiting_extraction=(None if awaiting_extraction else '1'), needs_review=None, not_extracted=None) }}" title="Show pages awaiting structured extraction from vision models (no successful catalogue entries yet)">{% if awaiting_extraction %}&check; {% endif %}Awaiting extraction</a>
+      <a class="nav-btn {{ 'active' if needs_review else '' }}" href="{{ url_for('qc_index', needs_review=(None if needs_review else '1'), not_extracted=None, awaiting_extraction=None, reprocessed=None) }}" title="Show only pages with a successful extraction still awaiting a verdict, or a capped content failure">{% if needs_review %}&check; {% endif %}Needs review only</a>
+      <a class="nav-btn {{ 'active' if not_extracted else '' }}" href="{{ url_for('qc_index', not_extracted=(None if not_extracted else '1'), needs_review=None, awaiting_extraction=None, reprocessed=None) }}" title="Show only pages with successful extractions that have no catalogue entries">{% if not_extracted %}&check; {% endif %}Empty extractions</a>
+      <a class="nav-btn {{ 'active' if awaiting_extraction else '' }}" href="{{ url_for('qc_index', awaiting_extraction=(None if awaiting_extraction else '1'), needs_review=None, not_extracted=None, reprocessed=None) }}" title="Show pages awaiting structured extraction from vision models (no successful catalogue entries yet)">{% if awaiting_extraction %}&check; {% endif %}Awaiting extraction</a>
+      <a class="nav-btn {{ 'active' if reprocessed else '' }}" href="{{ url_for('qc_index', reprocessed=(None if reprocessed else '1'), needs_review=None, not_extracted=None, awaiting_extraction=None) }}" title="Show only pages with an extraction that was redone after a reviewer sent it back for reprocessing">{% if reprocessed %}&check; {% endif %}Reprocessed</a>
+      <a class="nav-btn" href="{{ url_for('reprocessing') }}" title="Reprocessing queue, before/after record counts and remaining work">Reprocessing queue</a>
     </div>
   </div>
 
@@ -200,7 +218,7 @@
             <input type="hidden" name="page_id" value="{{ data.page.id }}">
             <input type="hidden" name="model_tag" value="{{ data.selected_tag or '' }}">
             {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
-            {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}
+            {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}{% if reprocessed %}<input type="hidden" name="reprocessed" value="1">{% endif %}
             <input type="hidden" name="action" value="include">
             <button type="submit" class="btn-outline">Re-include in processing</button>
           </form>
@@ -211,7 +229,7 @@
             <input type="hidden" name="page_id" value="{{ data.page.id }}">
             <input type="hidden" name="model_tag" value="{{ data.selected_tag or '' }}">
             {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
-            {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}
+            {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}{% if reprocessed %}<input type="hidden" name="reprocessed" value="1">{% endif %}
             <input type="hidden" name="action" value="exclude">
             <textarea class="verdict-note" name="note" rows="2" placeholder="Optional note — why this page shouldn't be processed (duplicate, blank, unusable scan, ...)"></textarea>
             <button type="submit" class="btn-reprocess">Exclude from processing</button>
@@ -254,6 +272,19 @@
           {% endif %}
         </div>
 
+        {% if data.extraction.reprocess_requested_at or data.extraction.reprocessed_at %}
+        <div class="repro-banner">
+          {% if data.extraction.reprocess_requested_at %}
+            <span class="repro-pill queued">Queued for reprocessing</span>
+            <span>since {{ data.extraction.reprocess_requested_at }}{% if data.extraction.reprocess_count %} &middot; redone {{ data.extraction.reprocess_count }}&times; before{% endif %}</span>
+          {% else %}
+            <span class="repro-pill done">Reprocessed{% if data.extraction.reprocess_count > 1 %} &times;{{ data.extraction.reprocess_count }}{% endif %}</span>
+            <span>last on {{ data.extraction.reprocessed_at }}</span>
+          {% endif %}
+          {% if data.extraction.reprocess_note %}<span class="repro-note">Reviewer note given to the model: &ldquo;{{ data.extraction.reprocess_note }}&rdquo;</span>{% endif %}
+        </div>
+        {% endif %}
+
         {% if display_entries %}
         <div style="overflow-x:auto;">
           <table class="entries">
@@ -283,6 +314,35 @@
         {% endif %}
       </div>
 
+      {% if comparison_summary %}
+      <div class="card card-pad">
+        <div class="section-label">Reprocessed &mdash; previous vs current</div>
+        <div class="cmp-summary">
+          <span>Entries <strong>{{ comparison_summary.before }} &rarr; {{ comparison_summary.after }}</strong>
+            {% if comparison_summary.pct is not none %}({{ '%+d' % comparison_summary.delta }}, {{ '%+d' % comparison_summary.pct }}%){% endif %}</span>
+          <span>{{ comparison_summary.changed_entries }} entr{{ 'y' if comparison_summary.changed_entries == 1 else 'ies' }} differ</span>
+          {% if comparison_summary.status == 'fewer' %}<span class="cmp-flag">&#9873; fewer entries than before &mdash; a redo should normally capture more, not fewer</span>
+          {% elif comparison_summary.status == 'doubled' %}<span class="cmp-flag">&#9873; entry count doubled or more &mdash; check for duplicated or invented entries</span>{% endif %}
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="compare">
+            <thead><tr><th>#</th>{% for f in ['serial','title','author','publisher','date','price','copies'] %}<th>{{ f }}</th>{% endfor %}</tr></thead>
+            <tbody>
+              {% for row in comparison_rows %}
+              <tr class="{{ 'row-added' if row.state == 'added' else ('row-removed' if row.state == 'removed' else '') }}">
+                <td class="col-mono">{{ row.number }}{% if row.state == 'added' %} new{% elif row.state == 'removed' %} gone{% endif %}</td>
+                {% for cell in row.cells %}
+                <td>{% if cell.changed %}<span class="was">{{ cell.prev or '—' }}</span><span class="now">{{ cell.cur or '—' }}</span>{% else %}{{ (cell.cur or cell.prev) }}{% endif %}</td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted-block" style="margin:12px 0 0;">Matched by position. Struck-through text is the previous value. If the redo still isn&rsquo;t right, mark it &ldquo;Needs reprocessing&rdquo; again below &mdash; the note goes to the model on the next pass.</p>
+      </div>
+      {% endif %}
+
       {% if data.extraction %}
       <div class="card card-pad">
         <div class="section-label">Verdict</div>
@@ -293,8 +353,8 @@
           <input type="hidden" name="extraction_id" value="{{ data.extraction.id }}">
           <input type="hidden" name="model_tag" value="{{ data.selected_tag or '' }}">
           {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
-          {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}
-          <textarea class="verdict-note" name="note" rows="2" placeholder="Optional note — what's wrong, and where"></textarea>
+          {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}{% if reprocessed %}<input type="hidden" name="reprocessed" value="1">{% endif %}
+          <textarea class="verdict-note" name="note" rows="2" placeholder="Note — what's wrong, and where (sent to the model if you choose Needs reprocessing)"></textarea>
           <div class="verdict-actions">
             {% if data.extraction.status != 'claimed' %}
             <button type="submit" name="verdict" value="approved" class="btn-approve">Approved — don't reprocess</button>
@@ -302,7 +362,7 @@
             <button type="submit" name="verdict" value="notes_saved" class="btn-notes" title="Save the note and stay on this page; the page remains in the needs-review queue">Save notes (not done)</button>
             {% if data.extraction.status != 'claimed' %}
             <button type="submit" name="verdict" value="needs_reprocessing" class="btn-reprocess">Needs reprocessing</button>
-            <span class="verdict-help">{% if data.extraction.status == 'success' %}Reprocessing resets the extraction so a worker reclaims the page on its next run.{% else %}Mark for retry — resets the claim so a worker can attempt it again.{% endif %}</span>
+            <span class="verdict-help">{% if data.extraction.status == 'success' %}Reprocessing resets the extraction so a worker reclaims the page on its next reprocessing run, and your note is passed to the model.{% else %}Mark for retry — resets the claim so a worker can attempt it again.{% endif %}</span>
             {% endif %}
           </div>
         </form>
@@ -321,7 +381,7 @@
           <input type="hidden" name="page_id" value="{{ data.page.id }}">
           <input type="hidden" name="model_tag" value="{{ data.selected_tag or '' }}">
           {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
-          {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}
+          {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}{% if reprocessed %}<input type="hidden" name="reprocessed" value="1">{% endif %}
           <input type="hidden" name="total_rows" value="{{ prefill_entries | length + extra_blank_rows }}">
           {% for i in range(prefill_entries | length + extra_blank_rows) %}
           {% set entry = prefill_entries[i] if i < prefill_entries | length else {} %}

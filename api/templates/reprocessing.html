@@ -1,0 +1,121 @@
+{% extends "_layout.html" %}
+{% block title %}Reprocessing — Punjab Data Project{% endblock %}
+{% block extra_style %}
+  main { max-width: 1180px; margin: 0 auto; padding: 48px 32px 96px; }
+  h1 { font: 400 30px/1.2 "IBM Plex Serif", Georgia, serif; margin: 0 0 8px; }
+  .lede { font: 400 15px/1.6 "IBM Plex Sans", sans-serif; color: var(--body-text); margin: 0 0 36px; max-width: 72ch; }
+  section.block { margin-bottom: 44px; }
+  section.block h2 { font: 500 12px/1 "IBM Plex Mono", monospace; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 0 0 16px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); margin-bottom: 20px; }
+  .stat { background: var(--panel); padding: 16px 18px; }
+  .stat .n { font: 500 26px/1.1 "IBM Plex Mono", monospace; }
+  .stat .l { font: 400 12px/1.4 "IBM Plex Sans", sans-serif; color: var(--muted); margin-top: 6px; }
+  .stat.warn .n { color: var(--brick); }
+  table.t { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--panel); border: 1px solid var(--border); }
+  table.t th { text-align: left; font: 500 10.5px/1 "IBM Plex Mono", monospace; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  table.t td { padding: 9px 12px; border-bottom: 1px solid var(--border-soft); }
+  table.t td.num, table.t th.num { text-align: right; font-family: "IBM Plex Mono", monospace; white-space: nowrap; }
+  table.t a { color: var(--brick); text-decoration: none; }
+  table.t a:hover { text-decoration: underline; }
+  .muted { color: var(--muted); }
+  .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; max-width: 78ch; }
+  .flag { color: var(--brick); font-weight: 500; }
+  code { font-family: "IBM Plex Mono", monospace; font-size: 12.5px; background: var(--border-soft); padding: 1px 5px; }
+{% endblock %}
+{% block content %}
+<main>
+  <h1>Reprocessing</h1>
+  <p class="lede">Extractions a reviewer sent back are redone by a worker, with the reviewer&rsquo;s note added to the model&rsquo;s prompt; the redo is flagged <em>reprocessed</em> and can be compared with the version it replaced on its QC page. See <code>REPROCESSING.md</code> for how to run the worker.</p>
+
+  <section class="block">
+    <h2>Queue</h2>
+    <div class="stats">
+      <div class="stat"><div class="n">{{ totals.queued }}</div><div class="l">waiting for a worker</div></div>
+      <div class="stat"><div class="n">{{ totals.in_progress }}</div><div class="l">being redone now</div></div>
+      <div class="stat"><div class="n">{{ totals.reprocessed }}</div><div class="l">reprocessed</div></div>
+      <div class="stat"><div class="n">{{ totals.awaiting_review }}</div><div class="l">reprocessed, awaiting re-review</div></div>
+      <div class="stat"><div class="n">{{ totals.sent_back_again }}</div><div class="l">sent back again (loop)</div></div>
+    </div>
+    {% if queue %}
+    <table class="t">
+      <tr><th>Model</th><th class="num">Waiting</th><th class="num">In progress</th><th class="num">Reprocessed</th><th class="num">Awaiting re-review</th><th class="num">Sent back again</th></tr>
+      {% for r in queue %}
+      <tr><td>{{ r.model_tag }}</td><td class="num">{{ r.queued }}</td><td class="num">{{ r.in_progress }}</td><td class="num">{{ r.reprocessed }}</td><td class="num">{{ r.awaiting_review }}</td><td class="num">{{ r.sent_back_again }}</td></tr>
+      {% endfor %}
+    </table>
+    <p class="note">Review the redone pages with the <a href="{{ url_for('qc_index', reprocessed='1') }}">Reprocessed filter</a> in QC review. To run the queue, start the extraction workflow for that model with <code>reprocess_only</code> ticked.</p>
+    {% else %}
+    <p class="muted">Nothing has been sent back for reprocessing yet. Use <em>Needs reprocessing</em> on a QC page (with a note saying what&rsquo;s wrong).</p>
+    {% endif %}
+  </section>
+
+  <section class="block">
+    <h2>Before / after record counts</h2>
+    {% if metrics.redone %}
+    <div class="stats">
+      <div class="stat"><div class="n">{{ metrics.redone }}</div><div class="l">redone extractions with the old version kept</div></div>
+      <div class="stat"><div class="n">{{ metrics.before_total }} &rarr; {{ metrics.after_total }}</div><div class="l">entries before &rarr; after{% if metrics.pct is not none %} ({{ '%+d' % metrics.delta }}, {{ '%+d' % metrics.pct }}%){% endif %}</div></div>
+      <div class="stat"><div class="n">{{ metrics.more }}</div><div class="l">captured more (modest)</div></div>
+      <div class="stat"><div class="n">{{ metrics.same }}</div><div class="l">same count</div></div>
+      <div class="stat {{ 'warn' if metrics.fewer else '' }}"><div class="n">{{ metrics.fewer }}</div><div class="l">fewer entries</div></div>
+      <div class="stat {{ 'warn' if metrics.doubled else '' }}"><div class="n">{{ metrics.doubled }}</div><div class="l">doubled or more</div></div>
+    </div>
+    <p class="note">A redo should usually capture a few more entries &mdash; not fewer, and not twice as many. Those two cases are listed below to check.</p>
+    {% if anomalies %}
+    <table class="t" style="margin-top:16px;">
+      <tr><th>Page</th><th>Model</th><th class="num">Before</th><th class="num">After</th><th>Why listed</th></tr>
+      {% for a in anomalies %}
+      <tr>
+        <td><a href="{{ url_for('qc_page', page_id=a.page_id, model_tag=a.model_tag) }}">{{ a.page_id }}</a></td>
+        <td>{{ a.model_tag }}</td><td class="num">{{ a.before }}</td><td class="num">{{ a.after }}</td>
+        <td class="flag">{{ 'fewer entries than before' if a.kind == 'fewer' else 'entry count doubled or more' }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+    {% else %}
+    <p class="muted">No redone extraction has its previous version on record yet, so there is nothing to compare.</p>
+    {% endif %}
+    {% if without_snapshot %}<p class="note">{{ without_snapshot }} reprocessed extraction{{ 's' if without_snapshot != 1 else '' }} predate{{ '' if without_snapshot != 1 else 's' }} the comparison feature and have no previous version kept.</p>{% endif %}
+  </section>
+
+  <section class="block">
+    <h2>Pages matching known failure patterns</h2>
+    <table class="t">
+      <tr><th>Pattern</th><th class="num">Pages</th><th></th></tr>
+      {% for p in patterns %}
+      <tr><td>{{ p.label }}</td><td class="num">{{ p.pages }}</td><td><a href="{{ url_for(p.endpoint, **p.args) }}">review &rarr;</a></td></tr>
+      {% endfor %}
+    </table>
+    <p class="note">Candidates to send back for reprocessing. Open a page from the linked view and mark it <em>Needs reprocessing</em> with a note.</p>
+  </section>
+
+  <section class="block">
+    <h2>Still unprocessed, by source folder</h2>
+    {% if folders %}
+    <table class="t">
+      <tr><th>Folder</th><th class="num">Files</th><th class="num">Pages</th><th class="num">Not yet imaged</th><th class="num">Extracted</th><th class="num">Remaining</th><th class="num">Files incomplete</th></tr>
+      {% for f in folders %}
+      <tr {% if 'native' in (f.folder or '')|lower %}style="background: var(--tint-2);"{% endif %}>
+        <td>{{ f.folder }}</td><td class="num">{{ f.files }}</td><td class="num">{{ f.pages_total }}</td>
+        <td class="num">{{ f.not_imaged }}</td>
+        <td class="num">{{ f.extracted }}</td><td class="num">{{ f.remaining }}</td><td class="num">{{ f.files_incomplete }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    <p class="note">&ldquo;Extracted&rdquo; means the page has a canonical extraction. &ldquo;Not yet imaged&rdquo; counts pages not yet split or uploaded.</p>
+    {% endif %}
+    <h2 style="margin-top:28px;">Native States</h2>
+    {% if native_files %}
+    <table class="t">
+      <tr><th>File</th><th>Folder</th><th class="num">Pages</th><th class="num">Extracted</th><th class="num">Remaining</th></tr>
+      {% for f in native_files %}
+      <tr><td>{{ f.name }}</td><td>{{ f.folder }}</td><td class="num">{{ f.page_count }}</td><td class="num">{{ f.extracted }}</td><td class="num">{{ f.page_count - f.extracted }}</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p class="muted">No file or folder with &ldquo;native&rdquo; in its name was found among the source PDFs. Native States volumes (ruled by independent local Rajas and Sultans) may not have been added to the dataset yet, or are named differently &mdash; they are not counted in the totals above.</p>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

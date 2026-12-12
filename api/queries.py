@@ -716,11 +716,12 @@ CATALOGUE_ENTRY_INT_FIELDS = {"pdf_page", "printed_page", "serial"}
 CATALOGUE_ENTRY_BOOL_FIELDS = {"title_native"}
 CATALOGUE_ENTRY_JSON_FIELDS = {"flags"}
 
-# The nine queries below all embed filter logic for needs_review, not_extracted, and/or awaiting_extraction.
+# The nine queries below all embed filter logic for needs_review, not_extracted, awaiting_extraction and/or reprocessed.
 # needs_review=True shows only pages with a non-human extraction that's either successful with no
 # qc_reviews verdict yet, or a capped content failure (content_failed_capped).
 # not_extracted=True shows only pages with no non-human extractions at all.
 # awaiting_extraction=True shows only pages with no successful structured extraction from primary models yet.
+# reprocessed=True shows only pages with an extraction that was redone after a reviewer sent it back (llm_extractions.reprocessed_at).
 # All are spliced in as short-circuit-on-bind-parameter idioms (NOT %(needs_review)s OR EXISTS...
 # and NOT %(not_extracted)s OR NOT EXISTS...) so when False they always match.
 # Each query below is its own fully static string literal rather than fragments joined with `+`
@@ -735,6 +736,7 @@ QC_FIRST_ID_SQL = """
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
                 SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
+                  AND qr.created_at >= le.created_at
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -758,6 +760,13 @@ QC_FIRST_ID_SQL = """
         WHERE le.page_id = p.id
           AND le.status = 'success'
           AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s)
+      ))
+      AND (NOT %(reprocessed)s OR EXISTS (
+        SELECT 1 FROM llm_extractions le
+        WHERE le.page_id = p.id
+          AND le.model_tag <> %(human_tag)s
+          AND le.status = 'success'
+          AND le.reprocessed_at IS NOT NULL
       ))
 """
 
@@ -771,6 +780,7 @@ QC_NEXT_ID_SQL = """
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
                 SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
+                  AND qr.created_at >= le.created_at
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -794,6 +804,13 @@ QC_NEXT_ID_SQL = """
         WHERE le.page_id = p.id
           AND le.status = 'success'
           AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s)
+      ))
+      AND (NOT %(reprocessed)s OR EXISTS (
+        SELECT 1 FROM llm_extractions le
+        WHERE le.page_id = p.id
+          AND le.model_tag <> %(human_tag)s
+          AND le.status = 'success'
+          AND le.reprocessed_at IS NOT NULL
       ))
 """
 
@@ -807,6 +824,7 @@ QC_PREV_ID_SQL = """
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
                 SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
+                  AND qr.created_at >= le.created_at
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -830,6 +848,13 @@ QC_PREV_ID_SQL = """
         WHERE le.page_id = p.id
           AND le.status = 'success'
           AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s)
+      ))
+      AND (NOT %(reprocessed)s OR EXISTS (
+        SELECT 1 FROM llm_extractions le
+        WHERE le.page_id = p.id
+          AND le.model_tag <> %(human_tag)s
+          AND le.status = 'success'
+          AND le.reprocessed_at IS NOT NULL
       ))
 """
 
@@ -851,6 +876,7 @@ QC_POSITION_SQL = """
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
                 SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
+                  AND qr.created_at >= le.created_at
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -874,6 +900,13 @@ QC_POSITION_SQL = """
         WHERE le.page_id = p.id
           AND le.status = 'success'
           AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s)
+      ))
+      AND (NOT %(reprocessed)s OR EXISTS (
+        SELECT 1 FROM llm_extractions le
+        WHERE le.page_id = p.id
+          AND le.model_tag <> %(human_tag)s
+          AND le.status = 'success'
+          AND le.reprocessed_at IS NOT NULL
       ))
 """
 
@@ -891,6 +924,7 @@ QC_ID_AT_RANK_SQL = """
           AND (
             (le.status = 'success' AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s) AND NOT EXISTS (
                 SELECT 1 FROM qc_reviews qr WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
+                  AND qr.created_at >= le.created_at
             ))
             OR (le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s)
           )
@@ -915,12 +949,19 @@ QC_ID_AT_RANK_SQL = """
           AND le.status = 'success'
           AND le.model_tag <> ALL(%(gemma_ocr_only_tags)s)
       ))
+      AND (NOT %(reprocessed)s OR EXISTS (
+        SELECT 1 FROM llm_extractions le
+        WHERE le.page_id = p.id
+          AND le.model_tag <> %(human_tag)s
+          AND le.status = 'success'
+          AND le.reprocessed_at IS NOT NULL
+      ))
     ORDER BY id
     OFFSET %(offset)s LIMIT 1
 """
 
 
-def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extracted=False, awaiting_extraction=False):
+def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False):
     """Everything the QC template needs for one page: its image location,
     every model_tag that has attempted it, the selected extraction (default:
     the first model_tag) and its entries, any existing human correction, the
@@ -972,7 +1013,8 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
             if tag is None:
                 return None, []
             cur.execute(
-                "SELECT id, status, error_message, raw_text, attempt_count, content_failure, created_at "
+                "SELECT id, status, error_message, raw_text, attempt_count, content_failure, created_at, "
+                "reprocess_requested_at, reprocess_note, reprocessed_at, reprocess_count "
                 "FROM llm_extractions WHERE page_id = %(page_id)s AND model_tag = %(model_tag)s",
                 {"page_id": page_id, "model_tag": tag},
             )
@@ -998,6 +1040,19 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
         )
         ocr_cols = [d.name for d in cur.description]
         ocr_rows = [dict(zip(ocr_cols, r)) for r in cur.fetchall()]
+
+        # The version this extraction replaced, when a reviewer sent it back for reprocessing:
+        # lets the page show previous vs current side by side.
+        previous = None
+        if extraction:
+            cur.execute(
+                "SELECT snapshot_at, raw_text, entry_count, entries FROM llm_extraction_previous "
+                "WHERE extraction_id = %(extraction_id)s",
+                {"extraction_id": extraction["id"]},
+            )
+            prow = cur.fetchone()
+            if prow is not None:
+                previous = dict(zip([d.name for d in cur.description], prow))
 
         reviews = []
         if extraction:
@@ -1027,6 +1082,7 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
             "needs_review": needs_review,
             "not_extracted": not_extracted,
             "awaiting_extraction": awaiting_extraction,
+            "reprocessed": reprocessed,
             "human_tag": HUMAN_MODEL_TAG,
             "max_attempts": MAX_ATTEMPTS_PER_PAGE,
             "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
@@ -1044,6 +1100,7 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
         "entries": entries,
         "human_extraction": human_extraction,
         "human_entries": human_entries,
+        "previous": previous,
         "ocr_rows": ocr_rows,
         "reviews": reviews,
         "any_claimed": any_claimed,
@@ -1052,7 +1109,7 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
     }
 
 
-def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_extraction=False):
+def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False):
     """id of the first image-available, non-excluded page (optionally
     restricted to needs_review and/or not_extracted, or large_pages, see QC_FIRST_ID_SQL)
     -- backs qc_index()'s redirect to a real page to land on. Returns None if
@@ -1064,6 +1121,7 @@ def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_ex
                 "needs_review": needs_review,
                 "not_extracted": not_extracted,
                 "awaiting_extraction": awaiting_extraction,
+                "reprocessed": reprocessed,
                 "human_tag": HUMAN_MODEL_TAG,
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
@@ -1073,7 +1131,7 @@ def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_ex
     return first_id
 
 
-def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, awaiting_extraction=False):
+def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False):
     """(rank, total) of page_id among every image-available, non-excluded
     page, ordered by id -- backs the QC page's "page N of M" counter. rank
     counts pages with id <= page_id, so it's meaningful even though prev/next
@@ -1094,6 +1152,7 @@ def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, aw
                 "needs_review": needs_review,
                 "not_extracted": not_extracted,
                 "awaiting_extraction": awaiting_extraction,
+                "reprocessed": reprocessed,
                 "human_tag": HUMAN_MODEL_TAG,
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
@@ -1103,7 +1162,7 @@ def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, aw
     return rank, total
 
 
-def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awaiting_extraction=False):
+def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False):
     """The page id at 1-indexed rank among the same ordered set
     fetch_qc_position() counts -- backs the QC page's "go to page N" jump.
     Returns None if rank is out of range (including rank < 1, since
@@ -1117,6 +1176,7 @@ def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awa
                 "needs_review": needs_review,
                 "not_extracted": not_extracted,
                 "awaiting_extraction": awaiting_extraction,
+                "reprocessed": reprocessed,
                 "human_tag": HUMAN_MODEL_TAG,
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
@@ -1127,7 +1187,7 @@ def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awa
     return row[0] if row else None
 
 
-def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not_extracted=False, awaiting_extraction=False, model_tag=None):
+def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not_extracted=False, awaiting_extraction=False, model_tag=None, reprocessed=False):
     """Atomically validate and apply a QC verdict against extraction_id.
     Returns ("ok" | "not_found" | "claimed", next_page_id, model_tag) --
     next_page_id/model_tag are None unless the row was found. After recording
@@ -1190,6 +1250,32 @@ def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not
             {"extraction_id": extraction_id, "verdict": verdict, "note": note or None},
         )
         if verdict == "needs_reprocessing":
+            # Keep the output being rejected so the QC page can compare it with the redo.
+            # Must happen before the reset below: claiming the row later clears raw_text,
+            # and the redo replaces the entries. Only a successful extraction has output
+            # worth keeping -- a row already flagged and waiting for its redo keeps the
+            # snapshot it has. One snapshot per extraction (the latest rejected version).
+            if status == "success":
+                cur.execute(
+                    """
+                    INSERT INTO llm_extraction_previous (extraction_id, raw_text, entry_count, entries)
+                    SELECT le.id, le.raw_text, count(ce.id),
+                           COALESCE(
+                               jsonb_agg(to_jsonb(ce) - 'id' - 'extraction_id' - 'created_at'
+                                         ORDER BY ce.entry_index) FILTER (WHERE ce.id IS NOT NULL),
+                               '[]'::jsonb)
+                    FROM llm_extractions le
+                    LEFT JOIN catalogue_entries ce ON ce.extraction_id = le.id
+                    WHERE le.id = %(extraction_id)s
+                    GROUP BY le.id, le.raw_text
+                    ON CONFLICT (extraction_id) DO UPDATE SET
+                        snapshot_at = now(),
+                        raw_text = EXCLUDED.raw_text,
+                        entry_count = EXCLUDED.entry_count,
+                        entries = EXCLUDED.entries
+                    """,
+                    {"extraction_id": extraction_id},
+                )
             # Reset to look like a stale, non-content (i.e. unconditionally
             # reclaimable) failure: status='failed', content_failure=false,
             # claimed_at pushed further into the past than
@@ -1201,17 +1287,19 @@ def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not
             # -- see scripts/extract_with_llm.py -- so the existing worker
             # loop picks the page back up and retries on its own next
             # scheduled run; no new pipeline logic needed.
-            # raw_text/attempt_count are left untouched so the
-            # previous (wrong) output stays visible for comparison once
-            # the retry completes.
+            # attempt_count is left untouched. The rejected output is kept in
+            # llm_extraction_previous (above), and the note is stored on the row so the
+            # redo's prompt can use it -- see scripts/reprocess_support.py.
             cur.execute(
                 """
                 UPDATE llm_extractions
                 SET status = 'failed', content_failure = false,
-                    claimed_at = now() - (%(claim_timeout)s + 1) * interval '1 second'
+                    claimed_at = now() - (%(claim_timeout)s + 1) * interval '1 second',
+                    reprocess_requested_at = now(),
+                    reprocess_note = %(note)s
                 WHERE id = %(extraction_id)s
                 """,
-                {"extraction_id": extraction_id, "claim_timeout": CLAIM_TIMEOUT_SECONDS},
+                {"extraction_id": extraction_id, "claim_timeout": CLAIM_TIMEOUT_SECONDS, "note": note or None},
             )
 
         if verdict == "notes_saved":
@@ -1228,6 +1316,7 @@ def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not
                 "needs_review": needs_review,
                 "not_extracted": not_extracted,
                 "awaiting_extraction": awaiting_extraction,
+                "reprocessed": reprocessed,
                 "human_tag": HUMAN_MODEL_TAG,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
@@ -1714,3 +1803,193 @@ def save_canonical_entry_notes(conn, notes):
             saved += cur.rowcount
     conn.commit()
     return saved
+
+
+# ---------------------------------------------------------------------------
+# Reprocessing dashboard (issue #165): the queue, before/after record counts,
+# pages matching known failure patterns, and what's still unprocessed.
+# ---------------------------------------------------------------------------
+
+REPROCESS_QUEUE_BY_MODEL_SQL = """
+    SELECT le.model_tag,
+           count(*) FILTER (WHERE le.reprocess_requested_at IS NOT NULL AND le.status <> 'claimed') AS queued,
+           count(*) FILTER (WHERE le.reprocess_requested_at IS NOT NULL AND le.status = 'claimed') AS in_progress,
+           count(*) FILTER (WHERE le.reprocessed_at IS NOT NULL AND le.reprocess_requested_at IS NULL) AS reprocessed,
+           count(*) FILTER (
+               WHERE le.reprocessed_at IS NOT NULL AND le.reprocess_requested_at IS NULL
+                 AND NOT EXISTS (
+                     SELECT 1 FROM qc_reviews qr
+                     WHERE qr.extraction_id = le.id AND qr.verdict <> 'notes_saved'
+                       AND qr.created_at >= le.created_at)
+           ) AS awaiting_review,
+           count(*) FILTER (WHERE le.reprocess_requested_at IS NOT NULL AND le.reprocess_count > 0) AS sent_back_again
+    FROM llm_extractions le
+    JOIN pages p ON p.id = le.page_id
+    WHERE le.model_tag <> %(human_tag)s AND p.excluded_at IS NULL
+      AND (le.reprocess_requested_at IS NOT NULL OR le.reprocessed_at IS NOT NULL)
+    GROUP BY le.model_tag
+    ORDER BY le.model_tag
+"""
+
+# Entry counts before vs after, for redone extractions whose previous version was kept.
+REPROCESS_BEFORE_AFTER_SQL = """
+    WITH redone AS (
+        SELECT le.id, le.page_id, le.model_tag, ep.entry_count AS before_n,
+               (SELECT count(*) FROM catalogue_entries ce WHERE ce.extraction_id = le.id) AS after_n
+        FROM llm_extractions le
+        JOIN llm_extraction_previous ep ON ep.extraction_id = le.id
+        JOIN pages p ON p.id = le.page_id
+        WHERE le.reprocessed_at IS NOT NULL AND le.status = 'success'
+          AND le.model_tag <> %(human_tag)s AND p.excluded_at IS NULL
+    )
+    SELECT count(*) AS redone,
+           coalesce(sum(before_n), 0) AS before_total,
+           coalesce(sum(after_n), 0) AS after_total,
+           count(*) FILTER (WHERE after_n < before_n) AS fewer,
+           count(*) FILTER (WHERE before_n > 0 AND after_n >= 2 * before_n) AS doubled,
+           count(*) FILTER (WHERE after_n > before_n AND NOT (before_n > 0 AND after_n >= 2 * before_n)) AS more,
+           count(*) FILTER (WHERE after_n = before_n) AS same
+    FROM redone
+"""
+
+REPROCESS_ANOMALIES_SQL = """
+    SELECT le.page_id, le.model_tag, ep.entry_count AS before_n,
+           (SELECT count(*) FROM catalogue_entries ce WHERE ce.extraction_id = le.id) AS after_n
+    FROM llm_extractions le
+    JOIN llm_extraction_previous ep ON ep.extraction_id = le.id
+    JOIN pages p ON p.id = le.page_id
+    WHERE le.reprocessed_at IS NOT NULL AND le.status = 'success'
+      AND le.model_tag <> %(human_tag)s AND p.excluded_at IS NULL
+    ORDER BY le.reprocessed_at DESC
+"""
+
+REPROCESSED_WITHOUT_SNAPSHOT_SQL = """
+    SELECT count(*) FROM llm_extractions le
+    WHERE le.reprocessed_at IS NOT NULL AND le.model_tag <> %(human_tag)s
+      AND NOT EXISTS (SELECT 1 FROM llm_extraction_previous ep WHERE ep.extraction_id = le.id)
+"""
+
+# Remaining work per source folder. "Extracted" = the page has a canonical extraction
+# (the same definition the Progress page's top line uses).
+REMAINING_BY_FOLDER_SQL = """
+    WITH per_file AS (
+        SELECT pf.pcloud_fileid, pf.name, pf.folder,
+               coalesce(pf.page_count, 0) AS page_count,
+               count(p.id) AS page_rows,
+               count(p.id) FILTER (WHERE p.image_uploaded_at IS NOT NULL) AS imaged_all,
+               count(p.id) FILTER (WHERE p.image_uploaded_at IS NOT NULL AND p.excluded_at IS NULL) AS imaged,
+               count(pec.page_id) FILTER (WHERE p.image_uploaded_at IS NOT NULL AND p.excluded_at IS NULL) AS extracted
+        FROM pcloud_files pf
+        LEFT JOIN pages p ON p.pcloud_fileid = pf.pcloud_fileid
+        LEFT JOIN page_extractions_canonical pec ON pec.page_id = p.id
+        GROUP BY pf.pcloud_fileid, pf.name, pf.folder, pf.page_count
+    )
+    SELECT folder,
+           count(*) AS files,
+           sum(page_count) AS pages_total,
+           sum(greatest(page_count - imaged_all, 0)) AS not_imaged,
+           sum(imaged) AS imaged,
+           sum(extracted) AS extracted,
+           sum(imaged - extracted) AS remaining,
+           count(*) FILTER (WHERE extracted < page_count) AS files_incomplete
+    FROM per_file
+    GROUP BY folder
+    ORDER BY sum(imaged - extracted) DESC, folder
+"""
+
+REMAINING_NATIVE_FILES_SQL = """
+    SELECT pf.name, pf.folder, coalesce(pf.page_count, 0) AS page_count,
+           count(p.id) FILTER (WHERE p.image_uploaded_at IS NOT NULL AND p.excluded_at IS NULL) AS imaged,
+           count(pec.page_id) FILTER (WHERE p.image_uploaded_at IS NOT NULL AND p.excluded_at IS NULL) AS extracted
+    FROM pcloud_files pf
+    LEFT JOIN pages p ON p.pcloud_fileid = pf.pcloud_fileid
+    LEFT JOIN page_extractions_canonical pec ON pec.page_id = p.id
+    WHERE pf.name ILIKE '%%native%%' OR pf.folder ILIKE '%%native%%'
+    GROUP BY pf.pcloud_fileid, pf.name, pf.folder, pf.page_count
+    ORDER BY pf.folder, pf.name
+"""
+
+CAPPED_FAILURES_SQL = """
+    SELECT count(*) FROM llm_extractions le
+    JOIN pages p ON p.id = le.page_id
+    WHERE le.status = 'failed' AND le.content_failure AND le.attempt_count >= %(max_attempts)s
+      AND le.model_tag <> %(human_tag)s AND p.excluded_at IS NULL
+"""
+
+
+def fetch_reprocessing_overview(conn):
+    """Everything the /reprocessing page shows."""
+    params = {"human_tag": HUMAN_MODEL_TAG, "max_attempts": MAX_ATTEMPTS_PER_PAGE,
+              "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS)}
+    with conn.cursor() as cur:
+        cur.execute(REPROCESS_QUEUE_BY_MODEL_SQL, params)
+        cols = [d.name for d in cur.description]
+        queue = [dict(zip(cols, r)) for r in cur.fetchall()]
+        totals = {k: sum(row[k] for row in queue) for k in
+                  ("queued", "in_progress", "reprocessed", "awaiting_review", "sent_back_again")}
+
+        cur.execute(REPROCESS_BEFORE_AFTER_SQL, params)
+        cols = [d.name for d in cur.description]
+        metrics = dict(zip(cols, cur.fetchone()))
+        before, after = int(metrics["before_total"]), int(metrics["after_total"])
+        metrics["delta"] = after - before
+        metrics["pct"] = round(100.0 * (after - before) / before) if before else None
+
+        cur.execute(REPROCESS_ANOMALIES_SQL, params)
+        anomalies = []
+        for page_id, model_tag, before_n, after_n in cur.fetchall():
+            if after_n < before_n:
+                kind = "fewer"
+            elif before_n > 0 and after_n >= 2 * before_n:
+                kind = "doubled"
+            else:
+                continue
+            anomalies.append({"page_id": page_id, "model_tag": model_tag,
+                              "before": before_n, "after": after_n, "kind": kind})
+
+        cur.execute(REPROCESSED_WITHOUT_SNAPSHOT_SQL, params)
+        (without_snapshot,) = cur.fetchone()
+
+        cur.execute(REMAINING_BY_FOLDER_SQL)
+        cols = [d.name for d in cur.description]
+        folders = [dict(zip(cols, r)) for r in cur.fetchall()]
+
+        cur.execute(REMAINING_NATIVE_FILES_SQL)
+        cols = [d.name for d in cur.description]
+        native_files = [dict(zip(cols, r)) for r in cur.fetchall()]
+
+        # Pages matching known failure patterns: where to look for more pages worth sending back.
+        cur.execute(PAGES_EMPTY_EXTRACTION_UNREVIEWED_SQL, params)
+        (empty_extractions,) = cur.fetchone()
+        cur.execute(CAPPED_FAILURES_SQL, params)
+        (capped_failures,) = cur.fetchone()
+        cur.execute(
+            "SELECT count(DISTINCT page_id) FROM catalogue_entries_canonical WHERE title ~* %s",
+            (r"^\s*price\y",),
+        )
+        (price_in_title,) = cur.fetchone()
+        cur.execute(
+            "SELECT count(DISTINCT page_id) FROM catalogue_entries_canonical "
+            "WHERE date_status IN ('needs_review', 'not_a_date')"
+        )
+        (unparsed_dates,) = cur.fetchone()
+
+    return {
+        "queue": queue,
+        "totals": totals,
+        "metrics": metrics,
+        "anomalies": anomalies,
+        "without_snapshot": without_snapshot,
+        "folders": folders,
+        "native_files": native_files,
+        "patterns": [
+            {"label": "Successful extraction with no entries (not yet approved)", "pages": empty_extractions,
+             "endpoint": "qc_index", "args": {"not_extracted": "1"}},
+            {"label": "Gave up after repeated content failures", "pages": capped_failures,
+             "endpoint": "qc_index", "args": {"needs_review": "1"}},
+            {"label": "Entry title starts with “Price” (value in the wrong field)", "pages": price_in_title,
+             "endpoint": "bulk_errors", "args": {"field": "title_junk", "pattern": "price_prefix"}},
+            {"label": "Date could not be read (not a date, or needs review)", "pages": unparsed_dates,
+             "endpoint": "bulk_errors", "args": {"field": "date_junk", "pattern": "needs_review"}},
+        ],
+    }

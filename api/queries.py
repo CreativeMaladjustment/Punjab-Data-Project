@@ -1668,6 +1668,59 @@ def fetch_junk_values(conn, column, pattern_key, limit=500):
         return [{"value": v, "n": n} for v, n in cur.fetchall()]
 
 
+# Page counts ("10p.", "#.p.") that landed in a column that isn't the page count (issue #167).
+# One pattern set applied to every column in PAGE_COUNT_COLUMNS; the pagination itself lives in
+# pp_verbatim, so that column is deliberately not checked.
+PAGE_COUNT_COLUMNS = ["title", "publisher", "author", "printer", "pubcity", "pcity"]
+# the whole value is a page count: "10p.", "#.p.", "123 pp.", "48 pages"
+_PAGE_COUNT_WHOLE = r"^\s*[0-9#]+\.?\s*(pp?|pages?)\.?\s*$"
+# a page count at the end of other text: "Some title 10p."
+_PAGE_COUNT_SUFFIX = r"\s[0-9#]+\.?\s*(pp?|pages?)\.?\s*$"
+PAGE_COUNT_KINDS = {
+    "whole": ("Only a page count", _PAGE_COUNT_WHOLE, None),
+    "suffix": ("Text that ends in a page count", _PAGE_COUNT_SUFFIX, _PAGE_COUNT_WHOLE),
+}
+
+
+def _page_count_condition(column, kind):
+    """(SQL condition, params) selecting values of `column` that match a page-count kind."""
+    _label, regex, excluded = PAGE_COUNT_KINDS[kind]
+    col = sql.Identifier(column)
+    if excluded is None:
+        return sql.SQL("{c} ~* %s").format(c=col), (regex,)
+    return sql.SQL("{c} ~* %s AND {c} !~* %s").format(c=col), (regex, excluded)
+
+
+def fetch_pagecount_summary(conn):
+    """[{column, kind, label, entries, distinct_values, key}] for every column x kind."""
+    out = []
+    with conn.cursor() as cur:
+        for column in PAGE_COUNT_COLUMNS:
+            for kind, (label, _regex, _excl) in PAGE_COUNT_KINDS.items():
+                cond, params = _page_count_condition(column, kind)
+                cur.execute(
+                    sql.SQL("SELECT COUNT(*), COUNT(DISTINCT {c}) FROM catalogue_entries_canonical WHERE ")
+                    .format(c=sql.Identifier(column)) + cond, params)
+                entries, distinct = cur.fetchone()
+                out.append({"column": column, "kind": kind, "label": label, "key": f"{column}:{kind}",
+                            "entries": entries, "distinct_values": distinct})
+    return out
+
+
+def fetch_pagecount_values(conn, column, kind, limit=500):
+    """[{value, n}] distinct page-count-looking values of `column`, most frequent first."""
+    if column not in PAGE_COUNT_COLUMNS or kind not in PAGE_COUNT_KINDS:
+        raise ValueError("unsupported column/kind")
+    cond, params = _page_count_condition(column, kind)
+    col = sql.Identifier(column)
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL("SELECT {c}, COUNT(*) AS n FROM catalogue_entries_canonical WHERE ").format(c=col)
+            + cond + sql.SQL(" GROUP BY {c} ORDER BY n DESC, {c} LIMIT %s").format(c=col),
+            params + (limit,))
+        return [{"value": v, "n": n} for v, n in cur.fetchall()]
+
+
 def fetch_bulk_entries(conn, field, canonical=None, raw=None, exact_column=None, exact_value=None, limit=100, offset=0):
     """Entries behind a group/variant/title, each with ids for linking to the
     parsed (/qc-canonical/<page_id>) and raw (/qc/<page_id>) views.
@@ -1681,7 +1734,7 @@ def fetch_bulk_entries(conn, field, canonical=None, raw=None, exact_column=None,
         WHERE {cond}
     """)
     if exact_column is not None and exact_value is not None:
-        if exact_column not in JUNK_COLUMNS:
+        if exact_column not in JUNK_COLUMNS and exact_column not in PAGE_COUNT_COLUMNS:
             raise ValueError(f"unsupported column {exact_column!r}")
         col = sql.SQL("cec.{}").format(sql.Identifier(exact_column))
         if exact_value == "":

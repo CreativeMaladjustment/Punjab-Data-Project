@@ -176,7 +176,7 @@ different entry — the snapshot title/serial is how to spot that.
 | Page | Purpose |
 |---|---|
 | **Canonical review** (`/qc-canonical`) | One row per entry from `canonical_entries_view`; filter and sort on any column; page id → QC review (image + extraction) in a new tab, "image" → the page scan in a new tab; notes column. `/qc-canonical/<page_id>` is a per-page detail view with all fields, original title with its translation, and prev/next/go-to. |
-| **Bulk errors** (`/bulk-errors`) | Tabs for `lang`, `pubcity`, `pcity`, `publisher`, `printer`: spelling groups with counts, drill-down to entries (links to the page image/QC), rename/merge a group. Tabs for **title errors** (title starts with "Price"/"Copies", "Ditto", no letters), **price errors** (price starts with "Price") and **date errors** (by `date_status`, listing raw date strings with counts, estimated window shown in the drill-down). |
+| **Bulk errors** (`/bulk-errors`) | Tabs for `lang`, `pubcity`, `pcity`, `publisher`, `printer`: spelling groups with counts, drill-down to entries (links to the page image/QC), rename/merge a group. Tabs for **title errors** (title starts with "Price"/"Copies", "Ditto", no letters), **price errors** (price starts with "Price") **date errors** (by `date_status`, listing raw date strings with counts, estimated window shown in the drill-down) and **page counts** (values such as `10p.` or `#.p.` sitting in `title`, `publisher`, `author`, `printer`, `pubcity` or `pcity` instead of in `pp_verbatim` — either the whole value, or text that ends in one; issue #167). |
 
 ## 8. Operations
 

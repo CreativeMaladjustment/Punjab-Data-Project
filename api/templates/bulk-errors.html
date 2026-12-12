@@ -37,9 +37,37 @@
     <a class="tab {{ 'on' if field == 'title_junk' else '' }}" href="{{ url_for('bulk_errors', field='title_junk') }}">title errors</a>
     <a class="tab {{ 'on' if field == 'price_junk' else '' }}" href="{{ url_for('bulk_errors', field='price_junk') }}">price errors</a>
     <a class="tab {{ 'on' if field == 'date_junk' else '' }}" href="{{ url_for('bulk_errors', field='date_junk') }}">date errors</a>
+    <a class="tab {{ 'on' if field == 'pagecount_junk' else '' }}" href="{{ url_for('bulk_errors', field='pagecount_junk') }}">page counts</a>
   </div>
 
-  {% if field in junk_tabs %}
+  {% if field == 'pagecount_junk' %}
+    <p class="lede" style="margin-top:0">Page counts such as <code>10p.</code> or <code>#.p.</code> that ended up in a column that isn&rsquo;t the page count (the page count itself belongs in <code>pp_verbatim</code>). &ldquo;Only a page count&rdquo; means the whole value is one; the entry has probably lost its real value for that column.</p>
+    <table class="grp">
+      <tr><th>Column</th><th>Pattern</th><th class="num">Entries</th><th class="num">Distinct values</th></tr>
+      {% for s in summary %}
+        <tr>
+          <td>{{ s.column }}</td>
+          <td><a href="{{ url_for('bulk_errors', field='pagecount_junk', pattern=s.key) }}">{{ s.label }}</a>{% if s.key == pattern %} ◂{% endif %}</td>
+          <td class="num">{{ '{:,}'.format(s.entries) }}</td>
+          <td class="num">{{ '{:,}'.format(s.distinct_values) }}</td>
+        </tr>
+      {% endfor %}
+    </table>
+    {% if pattern %}
+      <h2 style="font-weight:400;font-size:20px;margin:28px 0 12px">{{ pattern_label }}</h2>
+      {% if values %}
+      <table class="grp">
+        <tr><th>{{ junk_column|capitalize }} as extracted</th><th class="num">Count</th></tr>
+        {% for t in values %}
+          <tr>
+            <td>{{ t.value }}</td>
+            <td class="num"><a href="{{ url_for('bulk_errors_entries', col=junk_column, exact=t.value, tab='pagecount_junk') }}">{{ '{:,}'.format(t.n) }}</a></td>
+          </tr>
+        {% endfor %}
+      </table>
+      {% else %}<div class="empty">No values match this pattern.</div>{% endif %}
+    {% endif %}
+  {% elif field in junk_tabs %}
     <table class="grp">
       <tr><th>Pattern</th><th class="num">Entries</th><th class="num">Distinct values</th></tr>
       {% for s in summary %}

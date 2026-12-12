@@ -1,0 +1,86 @@
+name: Flag page-count pages for reprocessing
+
+# Sends pages whose entries have a page count ("10p.", "#.p.") in title, publisher, author,
+# printer or a city column back for reprocessing -- the same thing a QC reviewer's "Needs
+# reprocessing" verdict does, in bulk (issue #167; see the "page counts" tab on Bulk errors).
+# Each page's winning extraction is flagged with a note naming the entry and column; the daily
+# "Reprocess flagged pages" dispatcher (or a manual reprocess_only run) then redoes it, and the QC
+# page shows the previous-vs-current comparison.
+#
+# Never touches pages whose winner is a human correction, extractions a worker currently has
+# claimed, ones already waiting, or (unless ticked) ones already reprocessed once.
+# A manual run is a dry run by default; a real run needs dry_run unticked and FLAG typed.
+# Runs through the `b2-upload` environment for SUPABASE_DB_URL, like the other database workflows.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: list the pages that would be flagged, change nothing"
+        type: boolean
+        default: true
+      kinds:
+        description: >-
+          whole = the whole value is a page count (the entry has lost its real value; recommended).
+          whole_and_suffix = also values that merely end in one ("Some title 10p."), where stripping
+          the suffix is usually enough.
+        type: choice
+        default: whole
+        options:
+          - whole
+          - whole_and_suffix
+      max_pages:
+        description: "Flag at most this many pages per run (0 = no limit). Each redo costs a model call and database space."
+        type: number
+        default: 25
+      include_reprocessed:
+        description: "Also flag pages that were already reprocessed once"
+        type: boolean
+        default: false
+      confirm:
+        description: 'Type FLAG to run for real'
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flag-page-count-pages
+  cancel-in-progress: false
+
+jobs:
+  flag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: b2-upload
+    steps:
+      - name: Guard
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$DRY_RUN" != "true" && "$CONFIRM" != "FLAG" ]]; then
+            echo "::error::Type FLAG in confirm to run for real."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7
+        with:
+          python-version: "3.x"
+
+      - name: Install dependencies
+        run: pip install psycopg2-binary
+
+      - name: Flag pages
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          KINDS: ${{ inputs.kinds }}
+          MAX_PAGES: ${{ inputs.max_pages }}
+          INCLUDE_REPROCESSED: ${{ inputs.include_reprocessed }}
+        run: python scripts/flag_page_count_pages.py

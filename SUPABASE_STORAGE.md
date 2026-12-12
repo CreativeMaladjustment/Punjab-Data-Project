@@ -16,7 +16,9 @@ without hitting the wall again. Figures are from the public schema
 - The two **translation** workflows (`detect-languages`, `translate-canonical-titles`) were
   re-enabled afterwards (28 Oct): they only add small rows (`page_translations`,
   `page_detected_languages`, `title_translations`), so growth is slow. Check the size with the
-  inventory workflow now and then. The extraction and OCR-parse schedules are still off.
+  inventory workflow now and then. The extraction and OCR-parse schedules are still off; the only
+  extraction work that runs on a schedule is the daily dispatcher that redoes pages a reviewer sent
+  back (`REPROCESSING.md`), which can be held back with the `REPROCESS_MAX_DB_MB` repository variable.
 
 ## 2. Where the space was
 

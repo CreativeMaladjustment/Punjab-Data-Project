@@ -1,0 +1,31 @@
+name: Schema #169 probe (read-only, aggregate)
+
+# Measures record-identifier coverage, periodical/issue clues, and
+# printer/publisher/author role overlaps in catalogue_entries_canonical
+# for issue #169. Counts only, no row dumps.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: b2-upload
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Run probe
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -o pipefail
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -X -f scripts/schema_169_probe.sql | tee probe.txt
+          { echo '## Schema #169 probe'; echo '```'; cat probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

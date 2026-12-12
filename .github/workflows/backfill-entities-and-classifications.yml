@@ -1,0 +1,59 @@
+name: Backfill classifications and roles (issue #169)
+
+# Runs classify_canonical_entries(NULL) and populate_entry_roles(NULL) after
+# migration 20261212200000_add_classifications_and_roles.sql is applied.
+# Dry run by default; untick dry_run and type BACKFILL to apply.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (print current counts only, change nothing)"
+        type: boolean
+        default: true
+      confirm:
+        description: 'Type BACKFILL to run for real'
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backfill-migration2
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: b2-upload
+    steps:
+      - name: Guard
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$DRY_RUN" != "true" && "$CONFIRM" != "BACKFILL" ]]; then
+            echo "::error::Type BACKFILL in confirm to run for real."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Backfill classifications and roles
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_BACKUP_URL || secrets.SUPABASE_DB_URL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          if [[ "$DB_URL" == *":6543"* ]]; then
+            echo "Transaction-pooler URL detected; using the session pooler (port 5432)."
+            DB_URL="${DB_URL/:6543/:5432}"
+          fi
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -v dry_run="$DRY_RUN" -f scripts/backfill_migration2.sql | tee out.txt
+          { echo "## Backfill classifications and roles (dry_run=$DRY_RUN)"; echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

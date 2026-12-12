@@ -1,15 +1,16 @@
 name: GIS city & flow summary (issue #170)
 
-# Read-only Python summary of distinct canonical cities to geocode and top
-# pubcity -> pcity publishing/printing flows (including self-loops).
+# Read-only Python summary of distinct canonical cities to geocode, top
+# pubcity -> pcity publishing/printing flows (including self-loops), and an
+# interactive Folium HTML map uploaded as a workflow artifact.
 
 on:
   workflow_dispatch:
     inputs:
       limit:
-        description: "Number of top pubcity -> pcity flows to display"
+        description: "Number of top pubcity -> pcity flows to display and map"
         type: number
-        default: 25
+        default: 50
 
 permissions:
   contents: read
@@ -29,10 +30,18 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: pip install psycopg2-binary
+        run: pip install psycopg2-binary folium
 
-      - name: Run city & flow summary
+      - name: Run city & flow summary + build map
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           TOP_LIMIT: ${{ inputs.limit }}
+          MAP_OUTPUT_PATH: gis_publishing_map.html
         run: python scripts/gis_city_summary.py
+
+      - name: Upload map artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gis-publishing-map
+          path: gis_publishing_map.html
+          retention-days: 90

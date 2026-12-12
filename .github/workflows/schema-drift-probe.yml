@@ -6,6 +6,11 @@ name: Schema drift probe (read-only, aggregate)
 
 on:
   workflow_dispatch:
+    inputs:
+      min_entries:
+        description: "Leave out decades with fewer entries than this from the fill-rate tables"
+        type: number
+        default: 100
 
 permissions:
   contents: read
@@ -25,7 +30,8 @@ jobs:
       - name: Run probe
         env:
           DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+          MIN_ENTRIES: ${{ inputs.min_entries || 100 }}
         run: |
           set -o pipefail
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -X -f scripts/schema_drift_probe.sql | tee probe.txt
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v min_entries="$MIN_ENTRIES" -X -f scripts/schema_drift_probe.sql | tee probe.txt
           { echo '## Schema drift probe'; echo '```'; cat probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

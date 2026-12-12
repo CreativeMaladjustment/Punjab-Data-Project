@@ -100,7 +100,7 @@ jobs:
           set -o pipefail
           python scripts/extract_with_gemini.py | tee bench.txt
           {
-            echo "## Gemini Paid-Tier Benchmark (${{ inputs.model }}, max_pages=${{ inputs.max_pages }}, pace=${{ inputs.pace_seconds }}s)"
+            echo "## Gemini Paid-Tier Benchmark ($GEMINI_MODEL, max_pages=$MAX_PAGES_PER_WORKER, pace=${GEMINI_PACE_SECONDS}s)"
             echo '```'
             grep -E "processed |benchmark:|estimated cost:" bench.txt || tail -n 20 bench.txt
             echo '```'

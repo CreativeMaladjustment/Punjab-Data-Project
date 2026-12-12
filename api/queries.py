@@ -716,17 +716,18 @@ CATALOGUE_ENTRY_INT_FIELDS = {"pdf_page", "printed_page", "serial"}
 CATALOGUE_ENTRY_BOOL_FIELDS = {"title_native"}
 CATALOGUE_ENTRY_JSON_FIELDS = {"flags"}
 
-# The nine queries below all embed filter logic for needs_review, not_extracted, awaiting_extraction and/or reprocessed.
+# The nine queries below all embed filter logic for needs_review, not_extracted, awaiting_extraction, reprocessed and/or has_ditto.
 # needs_review=True shows only pages with a non-human extraction that's either successful with no
 # qc_reviews verdict yet, or a capped content failure (content_failed_capped).
 # not_extracted=True shows only pages with no non-human extractions at all.
 # awaiting_extraction=True shows only pages with no successful structured extraction from primary models yet.
 # reprocessed=True shows only pages with an extraction that was redone after a reviewer sent it back (llm_extractions.reprocessed_at).
+# has_ditto=True shows only pages whose canonical entries have a ditto mark in printer_verbatim or an unresolved ditto in a resolved field.
 # All are spliced in as short-circuit-on-bind-parameter idioms (NOT %(needs_review)s OR EXISTS...
 # and NOT %(not_extracted)s OR NOT EXISTS...) so when False they always match.
 # Each query below is its own fully static string literal rather than fragments joined with `+`
 # -- see extract_with_gemini.py's CLAIM_NEXT_PAGE_SQL comment on why this matters for code-scanning Bandit rules.
-QC_FIRST_ID_SQL = """
+QC_FIRST_ID_SQL = r"""
     SELECT min(id) FROM pages p
     WHERE image_uploaded_at IS NOT NULL AND excluded_at IS NULL
       AND (NOT %(needs_review)s OR EXISTS (
@@ -768,9 +769,23 @@ QC_FIRST_ID_SQL = """
           AND le.status = 'success'
           AND le.reprocessed_at IS NOT NULL
       ))
+      AND (NOT %(has_ditto)s OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            cec.printer_verbatim ~* '(ditto|(^|[ ,])do\.?($|[ ,])|-do-)'
+            OR cec.author    ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.title     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.date      ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.printer   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pcity     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.publisher ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+          )
+      ))
 """
 
-QC_NEXT_ID_SQL = """
+QC_NEXT_ID_SQL = r"""
     SELECT min(id) FROM pages p
     WHERE id > %(page_id)s AND image_uploaded_at IS NOT NULL AND excluded_at IS NULL
       AND (NOT %(needs_review)s OR EXISTS (
@@ -812,9 +827,23 @@ QC_NEXT_ID_SQL = """
           AND le.status = 'success'
           AND le.reprocessed_at IS NOT NULL
       ))
+      AND (NOT %(has_ditto)s OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            cec.printer_verbatim ~* '(ditto|(^|[ ,])do\.?($|[ ,])|-do-)'
+            OR cec.author    ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.title     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.date      ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.printer   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pcity     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.publisher ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+          )
+      ))
 """
 
-QC_PREV_ID_SQL = """
+QC_PREV_ID_SQL = r"""
     SELECT max(id) FROM pages p
     WHERE id < %(page_id)s AND image_uploaded_at IS NOT NULL AND excluded_at IS NULL
       AND (NOT %(needs_review)s OR EXISTS (
@@ -856,6 +885,20 @@ QC_PREV_ID_SQL = """
           AND le.status = 'success'
           AND le.reprocessed_at IS NOT NULL
       ))
+      AND (NOT %(has_ditto)s OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            cec.printer_verbatim ~* '(ditto|(^|[ ,])do\.?($|[ ,])|-do-)'
+            OR cec.author    ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.title     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.date      ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.printer   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pcity     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.publisher ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+          )
+      ))
 """
 
 # rank/total in one round trip (rank counts pages with id <= page_id,
@@ -863,7 +906,7 @@ QC_PREV_ID_SQL = """
 # both share the exact same WHERE clause, including the needs_review and
 # not_extracted filters, so they can't silently drift out of sync with each
 # other the way two separate queries could.
-QC_POSITION_SQL = """
+QC_POSITION_SQL = r"""
     SELECT
         count(*) FILTER (WHERE id <= %(page_id)s) AS rank,
         count(*) AS total
@@ -908,13 +951,27 @@ QC_POSITION_SQL = """
           AND le.status = 'success'
           AND le.reprocessed_at IS NOT NULL
       ))
+      AND (NOT %(has_ditto)s OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            cec.printer_verbatim ~* '(ditto|(^|[ ,])do\.?($|[ ,])|-do-)'
+            OR cec.author    ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.title     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.date      ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.printer   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pcity     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.publisher ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+          )
+      ))
 """
 
 # Backs the "go to page N" jump: N is the same 1-indexed rank
 # QC_POSITION_SQL computes and the template shows as "page N of M", so
 # OFFSET N-1 under the identical id ordering and WHERE clause lands on
 # exactly the page a reviewer typing N would expect.
-QC_ID_AT_RANK_SQL = """
+QC_ID_AT_RANK_SQL = r"""
     SELECT id FROM pages p
     WHERE image_uploaded_at IS NOT NULL AND excluded_at IS NULL
       AND (NOT %(needs_review)s OR EXISTS (
@@ -956,12 +1013,26 @@ QC_ID_AT_RANK_SQL = """
           AND le.status = 'success'
           AND le.reprocessed_at IS NOT NULL
       ))
+      AND (NOT %(has_ditto)s OR EXISTS (
+        SELECT 1 FROM catalogue_entries_canonical cec
+        WHERE cec.page_id = p.id
+          AND (
+            cec.printer_verbatim ~* '(ditto|(^|[ ,])do\.?($|[ ,])|-do-)'
+            OR cec.author    ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.title     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.date      ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.printer   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pcity     ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.publisher ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+            OR cec.pubcity   ~* '^\s*(ditto\.?|do\.?|-+do-+)\s*$'
+          )
+      ))
     ORDER BY id
     OFFSET %(offset)s LIMIT 1
 """
 
 
-def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False):
+def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False):
     """Everything the QC template needs for one page: its image location,
     every model_tag that has attempted it, the selected extraction (default:
     the first model_tag) and its entries, any existing human correction, the
@@ -1083,6 +1154,7 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
             "not_extracted": not_extracted,
             "awaiting_extraction": awaiting_extraction,
             "reprocessed": reprocessed,
+            "has_ditto": has_ditto,
             "human_tag": HUMAN_MODEL_TAG,
             "max_attempts": MAX_ATTEMPTS_PER_PAGE,
             "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
@@ -1109,7 +1181,7 @@ def fetch_qc_page(conn, page_id, model_tag=None, needs_review=False, not_extract
     }
 
 
-def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False):
+def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False):
     """id of the first image-available, non-excluded page (optionally
     restricted to needs_review and/or not_extracted, or large_pages, see QC_FIRST_ID_SQL)
     -- backs qc_index()'s redirect to a real page to land on. Returns None if
@@ -1122,6 +1194,7 @@ def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_ex
                 "not_extracted": not_extracted,
                 "awaiting_extraction": awaiting_extraction,
                 "reprocessed": reprocessed,
+                "has_ditto": has_ditto,
                 "human_tag": HUMAN_MODEL_TAG,
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
@@ -1131,7 +1204,7 @@ def fetch_qc_first_id(conn, needs_review=False, not_extracted=False, awaiting_ex
     return first_id
 
 
-def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False):
+def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False):
     """(rank, total) of page_id among every image-available, non-excluded
     page, ordered by id -- backs the QC page's "page N of M" counter. rank
     counts pages with id <= page_id, so it's meaningful even though prev/next
@@ -1153,6 +1226,7 @@ def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, aw
                 "not_extracted": not_extracted,
                 "awaiting_extraction": awaiting_extraction,
                 "reprocessed": reprocessed,
+                "has_ditto": has_ditto,
                 "human_tag": HUMAN_MODEL_TAG,
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
@@ -1162,7 +1236,7 @@ def fetch_qc_position(conn, page_id, needs_review=False, not_extracted=False, aw
     return rank, total
 
 
-def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False):
+def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awaiting_extraction=False, reprocessed=False, has_ditto=False):
     """The page id at 1-indexed rank among the same ordered set
     fetch_qc_position() counts -- backs the QC page's "go to page N" jump.
     Returns None if rank is out of range (including rank < 1, since
@@ -1177,6 +1251,7 @@ def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awa
                 "not_extracted": not_extracted,
                 "awaiting_extraction": awaiting_extraction,
                 "reprocessed": reprocessed,
+                "has_ditto": has_ditto,
                 "human_tag": HUMAN_MODEL_TAG,
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
@@ -1187,7 +1262,7 @@ def fetch_qc_id_at_rank(conn, rank, needs_review=False, not_extracted=False, awa
     return row[0] if row else None
 
 
-def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not_extracted=False, awaiting_extraction=False, model_tag=None, reprocessed=False):
+def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not_extracted=False, awaiting_extraction=False, model_tag=None, reprocessed=False, has_ditto=False):
     """Atomically validate and apply a QC verdict against extraction_id.
     Returns ("ok" | "not_found" | "claimed", next_page_id, model_tag) --
     next_page_id/model_tag are None unless the row was found. After recording
@@ -1317,6 +1392,7 @@ def apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=False, not
                 "not_extracted": not_extracted,
                 "awaiting_extraction": awaiting_extraction,
                 "reprocessed": reprocessed,
+                "has_ditto": has_ditto,
                 "human_tag": HUMAN_MODEL_TAG,
                 "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
                 "max_attempts": MAX_ATTEMPTS_PER_PAGE,

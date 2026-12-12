@@ -1,0 +1,60 @@
+name: Re-resolve ditto marks
+
+# Re-runs SQL ditto resolution across catalogue_entries (and syncs canonical via
+# existing triggers) to fix dittos left unresolved by out-of-order page extraction,
+# empty OCR-only predecessors, or '--do--' / whitespace variants (issue #164).
+# Dry run by default; untick dry_run and type RERESOLVE to apply changes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run (print current unresolved ditto counts only, change nothing)"
+        type: boolean
+        default: true
+      confirm:
+        description: 'Type RERESOLVE to run for real'
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reresolve-dittos
+  cancel-in-progress: false
+
+jobs:
+  reresolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: b2-upload
+    steps:
+      - name: Guard
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [[ "$DRY_RUN" != "true" && "$CONFIRM" != "RERESOLVE" ]]; then
+            echo "::error::Type RERESOLVE in confirm to run for real."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Re-resolve dittos
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_BACKUP_URL || secrets.SUPABASE_DB_URL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          if [[ "$DB_URL" == *":6543"* ]]; then
+            echo "Transaction-pooler URL detected; using the session pooler (port 5432)."
+            DB_URL="${DB_URL/:6543/:5432}"
+          fi
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -v dry_run="$DRY_RUN" -f scripts/reresolve_dittos.sql | tee out.txt
+          { echo "## Re-resolve dittos (dry_run=$DRY_RUN)"; echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

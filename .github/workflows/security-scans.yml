@@ -1,11 +1,12 @@
 # SAST/DAST scanning, all with free/open-source tooling.
 #
-# DAST note: the only deployed surface this repo has is the static GitHub
-# Pages explorer (no backend/API, no per-PR preview deployments). The ZAP
-# baseline job therefore always scans the current production URL — on a PR
-# run this is a drift/regression check against production, not a test of
-# that PR's own changes. If preview deployments are added later, point the
-# `target` input at the preview URL instead for PR runs.
+# DAST note: the ZAP baseline job runs a passive scan of the live Vercel app
+# (https://punjab-data-project.vercel.app/). Everything except the overview
+# page and the sign-in page is behind the shared-password login, so the scan only
+# sees that public surface. It always scans production -- on a PR run this is a
+# drift/regression check against production, not a test of that PR's own changes.
+# If per-PR preview deployments should be scanned instead, point the `target`
+# input at the preview URL for PR runs.
 name: Security scans (SAST/DAST)
 
 on:
@@ -149,10 +150,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: ZAP baseline scan (passive) against the live explorer
-        uses: zaproxy/action-baseline@v0.13.0
+      # v0.14.0+ uploads its report with the current artifact service; v0.13.0 and earlier
+      # failed with "Create Artifact Container failed: The artifact name zap_scan is not valid".
+      - name: ZAP baseline scan (passive) against the live Vercel app
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25  # v0.15.0
         continue-on-error: true
         with:
-          target: "https://tgraves719.github.io/Punjab-Data-Project/"
+          target: "https://punjab-data-project.vercel.app/"
           allow_issue_writing: false
           fail_action: false

@@ -305,18 +305,19 @@ read-only regardless. All three writes are upserts/idempotent, so re-running is 
 | Bandit + Semgrep | `bandit`, `semgrep` | Python-specific and general-purpose SAST (`p/security-audit`, `p/secrets`, `p/owasp-top-ten` rulesets) |
 | Gitleaks | [`gitleaks`](https://github.com/gitleaks/gitleaks) | Secret scanning across the working tree |
 | pip-audit | [`pip-audit`](https://github.com/pypa/pip-audit) | Known CVEs in `scripts/requirements.txt` |
-| ZAP baseline | [OWASP ZAP](https://www.zaproxy.org/) | Passive DAST against the live explorer |
+| ZAP baseline | [OWASP ZAP](https://www.zaproxy.org/) | Passive DAST against the live Vercel app |
 
 Findings from the SARIF-emitting scanners (CodeQL, Bandit, Semgrep, Gitleaks) land in the
 repo's **Security → Code scanning alerts** tab; pip-audit's output goes to the run's job
 summary. None of these jobs currently block merges — they're wired up to build visibility
 first — so tighten branch protection around them once the initial signal has been triaged.
 
-**DAST caveat:** this repo's only deployed surface is the static GitHub Pages explorer
-(`docs/`) — there's no backend/API and no per-PR preview deployment. The ZAP baseline job
-always scans the live production URL, so a PR run is a drift/regression check against
-production, not a test of that PR's own changes. If preview deployments are added later,
-point the `target` input at the preview URL for PR runs instead.
+**DAST caveat:** the ZAP baseline job scans the live Vercel app
+(`https://punjab-data-project.vercel.app/`), passively. Everything except the overview and
+sign-in pages is behind the shared-password login, so only that public surface is scanned. It
+always scans production, so on a PR run it is a drift/regression check against production, not a
+test of that PR's own changes. If per-PR preview deployments should be scanned, point the `target`
+input at the preview URL for PR runs instead.
 
 ## Source
 

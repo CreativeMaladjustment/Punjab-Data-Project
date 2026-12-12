@@ -93,6 +93,7 @@ from queries import (
     fetch_qc_id_at_rank,
     fetch_qc_page,
     fetch_qc_position,
+    fetch_reprocessing_overview,
     fetch_table_page,
     list_columns,
     list_tables,
@@ -699,12 +700,20 @@ def _parse_awaiting_extraction():
     return request.values.get("awaiting_extraction") in ("1", "true", "yes")
 
 
+def _parse_reprocessed():
+    # Same pattern as needs_review: read from either query string or POST form.
+    # Restricts the QC view to pages with an extraction that was redone after a
+    # reviewer sent it back (llm_extractions.reprocessed_at).
+    return request.values.get("reprocessed") in ("1", "true", "yes")
+
+
 @app.route("/qc")
 @login_required
 def qc_index():
     needs_review = _parse_needs_review()
     not_extracted = _parse_not_extracted()
     awaiting_extraction = _parse_awaiting_extraction()
+    reprocessed = _parse_reprocessed()
     conn = db_connect()
     try:
         # image_uploaded_at IS NOT NULL: a placeholder page with no image
@@ -715,12 +724,62 @@ def qc_index():
         # when set, additionally restrict to those subsets (see queries.py's
         # QC_FIRST_ID_SQL) -- lands on None (a 404 below) once that queue
         # is actually empty, rather than silently falling back to unfiltered.
-        first_id = fetch_qc_first_id(conn, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction)
+        first_id = fetch_qc_first_id(conn, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed)
     finally:
         conn.close()
     if first_id is None:
         abort(404)
-    return redirect(url_for("qc_page", page_id=first_id, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None)))
+    return redirect(url_for("qc_page", page_id=first_id, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None)))
+
+
+COMPARE_FIELDS = ["serial", "title", "author", "publisher", "date", "price", "copies"]
+
+
+def _compare_entries(previous_entries, current_entries):
+    """Side-by-side comparison of an extraction's previous (rejected) entries and its redo,
+    matched by position. Returns (rows, summary). summary["status"] is the quality check from
+    issue #165: a redo is expected to capture a few more entries, not fewer ("fewer") and not
+    twice as many ("doubled")."""
+    prev = previous_entries or []
+    cur = current_entries or []
+
+    def norm(value):
+        return "" if value is None else str(value).strip()
+
+    rows = []
+    for i in range(max(len(prev), len(cur))):
+        p = prev[i] if i < len(prev) else None
+        c = cur[i] if i < len(cur) else None
+        cells = []
+        for field in COMPARE_FIELDS:
+            pv = norm(p.get(field)) if p is not None else ""
+            cv = norm(c.get(field)) if c is not None else ""
+            cells.append({"field": field, "prev": pv, "cur": cv,
+                          "changed": p is not None and c is not None and pv != cv})
+        rows.append({
+            "number": i + 1,
+            "state": "added" if p is None else ("removed" if c is None else "both"),
+            "cells": cells,
+            "changed": any(cell["changed"] for cell in cells),
+        })
+    before, after = len(prev), len(cur)
+    if before == 0:
+        status = "n/a"
+    elif after < before:
+        status = "fewer"
+    elif after >= 2 * before:
+        status = "doubled"
+    else:
+        status = "ok"
+    summary = {
+        "before": before,
+        "after": after,
+        "delta": after - before,
+        "pct": (round(100.0 * (after - before) / before) if before else None),
+        "status": status,
+        "changed_entries": sum(1 for r in rows if r["changed"] or r["state"] != "both"),
+    }
+    return rows, summary
 
 
 def _entries_for_display(entries):
@@ -769,17 +828,25 @@ def qc_page(page_id):
     needs_review = _parse_needs_review()
     not_extracted = _parse_not_extracted()
     awaiting_extraction = _parse_awaiting_extraction()
+    reprocessed = _parse_reprocessed()
     conn = db_connect()
     try:
-        data = fetch_qc_page(conn, page_id, model_tag, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction)
+        data = fetch_qc_page(conn, page_id, model_tag, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed)
         if data is not None:
-            page_rank, total_pages_available = fetch_qc_position(conn, page_id, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction)
+            page_rank, total_pages_available = fetch_qc_position(conn, page_id, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed)
     finally:
         conn.close()
     if data is None:
         abort(404)
 
     display_entries, flagged_entry_count = _entries_for_display(data["entries"])
+
+    # A redo's previous-vs-current comparison (only once the redo has actually landed:
+    # while the extraction is still queued, the entries on screen are the old ones).
+    comparison_rows, comparison_summary = None, None
+    extraction = data["extraction"]
+    if data["previous"] and extraction and extraction["status"] == "success" and extraction["reprocessed_at"]:
+        comparison_rows, comparison_summary = _compare_entries(data["previous"]["entries"], data["entries"])
 
     # Only checked here to decide whether to render the <img> tag at all --
     # the tag itself points at /image/<page_id> (see qc_image() below), not
@@ -815,12 +882,28 @@ def qc_page(page_id):
         needs_review=needs_review,
         not_extracted=not_extracted,
         awaiting_extraction=awaiting_extraction,
+        reprocessed=reprocessed,
+        comparison_rows=comparison_rows,
+        comparison_summary=comparison_summary,
         catalogue_fields=CATALOGUE_ENTRY_FIELDS,
         bool_fields=CATALOGUE_ENTRY_BOOL_FIELDS,
         json_fields=CATALOGUE_ENTRY_JSON_FIELDS,
         flag_field_aliases=FLAG_FIELD_ALIASES,
         extra_blank_rows=EXTRA_BLANK_EDIT_ROWS,
     )
+
+
+@app.route("/reprocessing")
+@login_required
+def reprocessing():
+    """The reprocessing loop at a glance: what's queued, what was redone and how the record
+    counts moved, pages matching known failure patterns, and the work still unprocessed."""
+    conn = db_connect()
+    try:
+        overview = fetch_reprocessing_overview(conn)
+    finally:
+        conn.close()
+    return render_template("reprocessing.html", active="reprocessing", **overview)
 
 
 @app.route("/qc/goto")
@@ -835,6 +918,7 @@ def qc_goto():
     needs_review = _parse_needs_review()
     not_extracted = _parse_not_extracted()
     awaiting_extraction = _parse_awaiting_extraction()
+    reprocessed = _parse_reprocessed()
     model_tag = request.args.get("model_tag") or None
     try:
         rank = int(request.args.get("n", ""))
@@ -842,13 +926,13 @@ def qc_goto():
         abort(400)
     conn = db_connect()
     try:
-        page_id = fetch_qc_id_at_rank(conn, rank, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction)
+        page_id = fetch_qc_id_at_rank(conn, rank, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, reprocessed=reprocessed)
     finally:
         conn.close()
     if page_id is None:
         abort(404)
     return redirect(
-        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None))
+        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None))
     )
 
 
@@ -884,6 +968,7 @@ def qc_verdict():
     needs_review = _parse_needs_review()
     not_extracted = _parse_not_extracted()
     awaiting_extraction = _parse_awaiting_extraction()
+    reprocessed = _parse_reprocessed()
     if extraction_id is None or verdict not in ("approved", "needs_reprocessing", "notes_saved"):
         abort(400)
     if verdict == "notes_saved" and not note:
@@ -894,7 +979,7 @@ def qc_verdict():
         # apply_qc_verdict() returns the next page_id to navigate to, along with
         # the model_tag to use. It uses needs_review, not_extracted, and awaiting_extraction to apply
         # the same filters as the current QC view when finding the next page.
-        result, page_id, model_tag = apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, model_tag=form_model_tag)
+        result, page_id, model_tag = apply_qc_verdict(conn, extraction_id, verdict, note, needs_review=needs_review, not_extracted=not_extracted, awaiting_extraction=awaiting_extraction, model_tag=form_model_tag, reprocessed=reprocessed)
     finally:
         conn.close()
     if result == "not_found":
@@ -914,7 +999,7 @@ def qc_verdict():
         # No more pages available in the current filter, redirect to QC home
         return redirect(url_for("qc_home"))
     return redirect(
-        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None))
+        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), awaiting_extraction=("1" if awaiting_extraction else None), reprocessed=("1" if reprocessed else None))
     )
 
 
@@ -971,7 +1056,7 @@ def qc_exclude():
         # timing window, not the expected path.
         abort(409)
     return redirect(
-        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None))
+        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), reprocessed=("1" if _parse_reprocessed() else None))
     )
 
 
@@ -1090,7 +1175,7 @@ def qc_save_edit():
     finally:
         conn.close()
     return redirect(
-        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None))
+        url_for("qc_page", page_id=page_id, model_tag=model_tag, needs_review=("1" if needs_review else None), not_extracted=("1" if not_extracted else None), reprocessed=("1" if _parse_reprocessed() else None))
     )
 
 

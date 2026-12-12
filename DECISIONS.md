@@ -421,3 +421,18 @@ estimates are never written into the date. A range's date is its first day (last
 labelled (`date_status`/`date_basis`), and everything unparsed surfaces on the Bulk errors "date
 errors" tab. Neighbour inference assumes roughly chronological order within a PDF; era years are
 kept as text, not converted. Details in `CANONICAL.md`.
+
+## D-024 (2026-12-13) — Reprocessing is a flag on the extraction, not a separate pipeline
+**Context:** A "needs reprocessing" verdict only reset the extraction so a worker would reclaim
+it eventually: the rejected output was cleared the moment the worker claimed it, the reviewer's note
+never reached the model, redone pages were indistinguishable from first-time ones, and the
+"needs review" queue skipped them because the old verdict still existed (issue #165).
+**Decision:** Keep the existing claim loop and add state to `llm_extractions`
+(`reprocess_requested_at`, `reprocess_note`, `reprocessed_at`, `reprocess_count`), plus one
+snapshot row per extraction (`llm_extraction_previous`) taken when the reviewer rejects it. A
+database trigger — not each script — marks the redo; the three main extraction scripts take a
+`REPROCESS_ONLY` mode and add the note to their prompt. Verdicts count only for the extraction's
+current output, so a redo re-enters the review queue.
+**Consequences:** The loop needs no new worker or queue; the free-tier database pays only for flagged
+pages' snapshots. The comparison keeps just the latest rejected version, and the two HF scripts do not
+yet use the note or reprocess-only mode. Details in `REPROCESSING.md`.

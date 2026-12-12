@@ -38,6 +38,14 @@ on:
           - llama3.2:3b
           - qwen2.5:7b
           - mistral:7b
+      reprocess_only:
+        description: >-
+          Work only through the reprocessing queue: pages whose extraction
+          (for the model chosen above) a QC reviewer marked "needs
+          reprocessing". New pages are skipped. The reviewer's note is passed
+          to the model's prompt. See REPROCESSING.md.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -156,6 +164,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           TEXT_MODEL: ${{ inputs.text_model || 'llama3.1:8b' }}
+          REPROCESS_ONLY: ${{ inputs.reprocess_only || false }}
           MAX_PAGES_PER_WORKER: "2000"
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |

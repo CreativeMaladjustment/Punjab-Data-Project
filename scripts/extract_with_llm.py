@@ -93,6 +93,7 @@ import psycopg2
 import requests
 from botocore.config import Config
 from psycopg2.extras import Json
+from reprocess_support import REPROCESS_ONLY, fetch_reprocess_note, with_reviewer_note
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 OLLAMA_MODEL = os.environ["OLLAMA_MODEL"]
@@ -486,6 +487,7 @@ CLAIM_NEXT_PAGE_SQL = """
                 AND le.claimed_at < now() - %(claim_timeout)s * interval '1 second'
                 AND (NOT le.content_failure OR le.attempt_count < %(max_attempts)s))
           )
+          AND (NOT %(reprocess_only)s OR le.reprocess_requested_at IS NOT NULL)
           {source_filter}
         ORDER BY has_no_extraction DESC, has_language_analysis DESC, CASE WHEN le.id IS NULL THEN 0 ELSE 1 END, (p.id %% %(worker_hash)s)
         LIMIT 1
@@ -546,6 +548,7 @@ PENDING_EXISTS_SQL = """
             OR (le.status = 'failed'
                 AND (NOT le.content_failure OR le.attempt_count < %(max_attempts)s))
           )
+          AND (NOT %(reprocess_only)s OR le.reprocess_requested_at IS NOT NULL)
           {source_filter}
     )
 """.format(source_filter=_SOURCE_CAPPED_FILTER, skip_extracted_filter=_SKIP_ALREADY_EXTRACTED_FILTER)
@@ -611,6 +614,9 @@ def claim_next_page(model, model_tag, claim_timeout_seconds):
         # Same "harmless when unreferenced" rule -- unused when
         # ALLOW_ALREADY_EXTRACTED made _SKIP_ALREADY_EXTRACTED_FILTER "".
         "gemma_ocr_only_tags": list(GEMMA_OCR_ONLY_TAGS),
+        # True only for a REPROCESS_ONLY run: claim just the extractions a QC
+        # reviewer flagged for reprocessing -- see reprocess_support.py.
+        "reprocess_only": REPROCESS_ONLY,
     }
     with db_connection() as conn:
         for _ in range(CLAIM_MAX_ATTEMPTS):
@@ -882,14 +888,14 @@ def db_save_page_ocr_failure(page_id, model, model_tag, error_message):
         conn.commit()
 
 
-def extract_page(image_bytes, context=""):
+def extract_page(image_bytes, context="", reviewer_note=None):
     b64 = base64.b64encode(image_bytes).decode()
     started = time.time()
     resp = requests.post(
         f"{OLLAMA_HOST}/api/generate",
         json={
             "model": OLLAMA_MODEL,
-            "system": SYSTEM_PROMPT,
+            "system": with_reviewer_note(SYSTEM_PROMPT, reviewer_note),
             "prompt": "Output the JSON array for this page only.",
             "images": [b64],
             "stream": False,
@@ -1140,7 +1146,12 @@ def process_page(clients, claim):
         except Exception as exc:
             print(f"WARNING: full-page OCR failed for {context}: {exc}")
             db_save_page_ocr_failure(page_id, OLLAMA_MODEL, MODEL_TAG, str(exc))
-        entries, raw_text = extract_page(image_bytes, context=context)
+        # A page a reviewer sent back for reprocessing carries their note; tell the
+        # model what was wrong the first time (None for a normal first attempt).
+        reviewer_note = fetch_reprocess_note(db_connection, page_id, MODEL_TAG)
+        if reviewer_note:
+            print(f"    reprocessing with reviewer note: {reviewer_note[:200]!r}")
+        entries, raw_text = extract_page(image_bytes, context=context, reviewer_note=reviewer_note)
         for entry in entries:
             entry.setdefault("source_folder", folder)
             entry.setdefault("source_pdf", stem)

@@ -85,6 +85,14 @@ on:
           already succeeded there.
         type: boolean
         default: false
+      reprocess_only:
+        description: >-
+          Work only through the reprocessing queue: pages whose extraction
+          (for the model chosen above) a QC reviewer marked "needs
+          reprocessing". New pages are skipped. The reviewer's note is passed
+          to the model's prompt. See REPROCESSING.md.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -133,6 +141,7 @@ jobs:
       # trigger type) -- without this a scheduled run would try `ollama pull
       # ""` and fail outright.
       OLLAMA_MODEL_INPUT: ${{ inputs.model || 'glm-ocr' }}
+      REPROCESS_ONLY: ${{ inputs.reprocess_only || false }}
       # Pinned (rather than always installing whatever install.sh calls
       # "latest") so the cache below actually means something -- a cache key
       # can't usefully track a moving target, and an un-pinned install would

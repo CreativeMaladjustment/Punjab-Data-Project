@@ -119,7 +119,7 @@ def load_city_coords(conn):
 
 
 def build_map(flows, coords, output_path):
-    m = folium.Map(location=[31.1, 74.8], zoom_start=6, tiles="CartoDB positron")
+    m = folium.Map(location=[31.1, 74.8], zoom_start=6, tiles="OpenStreetMap")
     cross_layer = folium.FeatureGroup(name="Cross-city flows (pubcity -> pcity)")
     city_layer = folium.FeatureGroup(name="Cities (entries)")
 

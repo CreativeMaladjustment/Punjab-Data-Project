@@ -1739,7 +1739,9 @@ def bulk_errors_reprocess():
         if exact_column is not None
         else next(f for f in BULK_VALUE_FIELDS if f == field)
     )
-    return redirect(url_for(
+    from urllib.parse import urlparse
+
+    target = url_for(
         "bulk_errors_entries",
         field=(None if exact_column is not None else safe_field),
         canonical=canonical,
@@ -1748,7 +1750,11 @@ def bulk_errors_reprocess():
         exact=exact,
         flagged=counts["flagged"],
         skipped=counts["skipped"],
-    ))
+    )
+    parsed = urlparse(target)
+    if parsed.scheme or parsed.netloc or not parsed.path.startswith("/bulk-errors/entries"):
+        abort(400)
+    return redirect(target)
 
 
 @app.route("/bulk-errors/map", methods=["POST"])

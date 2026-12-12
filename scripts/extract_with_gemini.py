@@ -758,6 +758,11 @@ _LAST_CALL_AT = [0.0]  # mutable single-element box; a plain module global
 # call site otherwise -- this is simpler for a script with exactly one
 # in-process caller (no threads/workers here, single-worker by design).
 
+# Token & cost counters across all API calls in this worker run (issue #171).
+_TOKEN_USAGE = {"calls": 0, "prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+GEMINI_INPUT_COST_PER_1M = float(os.environ.get("GEMINI_INPUT_COST_PER_1M", "0"))
+GEMINI_OUTPUT_COST_PER_1M = float(os.environ.get("GEMINI_OUTPUT_COST_PER_1M", "0"))
+
 
 def pace():
     """Sleep just enough to keep requests at least PACE_SECONDS apart,
@@ -839,6 +844,11 @@ def _gemini_post(body, context):
         raise RuntimeError(f"Gemini generateContent returned {resp.status_code}: {resp.text[:2000]}")
 
     payload = resp.json()
+    usage = payload.get("usageMetadata") or {}
+    _TOKEN_USAGE["calls"] += 1
+    _TOKEN_USAGE["prompt_tokens"] += int(usage.get("promptTokenCount") or 0)
+    _TOKEN_USAGE["output_tokens"] += int(usage.get("candidatesTokenCount") or 0) + int(usage.get("thoughtsTokenCount") or 0)
+    _TOKEN_USAGE["total_tokens"] += int(usage.get("totalTokenCount") or 0)
     try:
         return payload["candidates"][0]["content"]["parts"][0]["text"]
     except (KeyError, IndexError) as exc:
@@ -1262,6 +1272,20 @@ def main():
 
     loop_elapsed = time.time() - loop_start
     print(f"processed {processed} page(s) total; stopped for the reason logged above")
+    if processed > 0 and loop_elapsed > 0:
+        pages_per_hr = processed / (loop_elapsed / 3600.0)
+        avg_s = loop_elapsed / processed
+        in_tok = _TOKEN_USAGE["prompt_tokens"]
+        out_tok = _TOKEN_USAGE["output_tokens"]
+        tot_tok = _TOKEN_USAGE["total_tokens"]
+        print(
+            f"benchmark: {pages_per_hr:.1f} pages/hr ({avg_s:.2f}s/page) | "
+            f"calls={_TOKEN_USAGE['calls']} | tokens in={in_tok:,} out={out_tok:,} total={tot_tok:,}"
+        )
+        if GEMINI_INPUT_COST_PER_1M or GEMINI_OUTPUT_COST_PER_1M:
+            est_cost = (in_tok / 1_000_000.0) * GEMINI_INPUT_COST_PER_1M + (out_tok / 1_000_000.0) * GEMINI_OUTPUT_COST_PER_1M
+            per_1k = est_cost / processed * 1000.0
+            print(f"estimated cost: ${est_cost:.4f} (${per_1k:.2f} per 1,000 pages)")
     logger.info(f"[main] Processing complete: processed={processed}, any_incomplete={any_incomplete}, loop_time={loop_elapsed:.1f}s")
 
     if gemini_rate_capped:

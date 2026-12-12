@@ -1,0 +1,35 @@
+name: Ditto probe (read-only, aggregate)
+
+# One-off probe for issue #164. Runs scripts/ditto_probe.sql (counts only) and
+# prints the result to the job summary. Runs on the PR that touches it, or
+# manually once it is on main. Safe to delete after #164 lands.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/ditto-probe.yml"
+      - "scripts/ditto_probe.sql"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: b2-upload
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Run probe
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -o pipefail
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -X -f scripts/ditto_probe.sql | tee probe.txt
+          { echo '## Ditto probe'; echo '```'; cat probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

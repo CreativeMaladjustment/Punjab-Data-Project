@@ -21,8 +21,17 @@
     width: 72px; font: 400 13px/1 "IBM Plex Mono", monospace; color: var(--ink); background: var(--input-bg);
     padding: 8px 10px; border: 1px solid var(--input-border);
   }
+  .pattern-bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); border: 1px solid var(--border); padding: 8px 12px;
+    margin-bottom: 16px;
+  }
+  .pattern-bar-label {
+    font: 500 11px/1 "IBM Plex Mono", monospace; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted); margin-right: 4px;
+  }
   .pattern-input {
-    width: 170px; font: 400 13px/1 "IBM Plex Mono", monospace; color: var(--ink); background: var(--input-bg);
+    width: 210px; font: 400 13px/1 "IBM Plex Mono", monospace; color: var(--ink); background: var(--input-bg);
     padding: 8px 10px; border: 1px solid var(--input-border);
   }
   .pattern-select {
@@ -203,25 +212,33 @@
       <a class="nav-btn {{ 'active' if awaiting_extraction else '' }}" href="{{ url_for('qc_index', awaiting_extraction=(None if awaiting_extraction else '1'), needs_review=None, not_extracted=None, reprocessed=None, has_ditto=None, pattern_q=(pattern_q or None), pattern_field=(pattern_field or None)) }}" title="Show pages awaiting structured extraction from vision models (no successful catalogue entries yet)">{% if awaiting_extraction %}&check; {% endif %}Awaiting extraction</a>
       <a class="nav-btn {{ 'active' if reprocessed else '' }}" href="{{ url_for('qc_index', reprocessed=(None if reprocessed else '1'), needs_review=None, not_extracted=None, awaiting_extraction=None, has_ditto=None, pattern_q=(pattern_q or None), pattern_field=(pattern_field or None)) }}" title="Show only pages with an extraction that was redone after a reviewer sent it back for reprocessing">{% if reprocessed %}&check; {% endif %}Reprocessed</a>
       <a class="nav-btn {{ 'active' if has_ditto else '' }}" href="{{ url_for('qc_index', has_ditto=(None if has_ditto else '1'), needs_review=None, not_extracted=None, awaiting_extraction=None, reprocessed=None, pattern_q=(pattern_q or None), pattern_field=(pattern_field or None)) }}" title="Show only pages whose canonical entries have a ditto mark in printer_verbatim or an unresolved ditto">{% if has_ditto %}&check; {% endif %}Ditto records</a>
-      <form class="goto-form" method="get" action="{{ url_for('qc_index') }}" title="Filter pages containing a recurring text pattern in canonical entries">
-        {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
-        {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}
-        {% if awaiting_extraction %}<input type="hidden" name="awaiting_extraction" value="1">{% endif %}
-        {% if reprocessed %}<input type="hidden" name="reprocessed" value="1">{% endif %}
-        {% if has_ditto %}<input type="hidden" name="has_ditto" value="1">{% endif %}
-        <select class="pattern-select" name="pattern_field" aria-label="Pattern field">
-          <option value="">Any field</option>
-          {% for f in qc_pattern_fields %}
-          <option value="{{ f }}" {{ 'selected' if pattern_field == f else '' }}>{{ f }}</option>
-          {% endfor %}
-        </select>
-        <input class="pattern-input" type="text" name="pattern_q" value="{{ pattern_q or '' }}" placeholder="Pattern (e.g. 10p.)">
-        <button type="submit" class="nav-btn {{ 'active' if pattern_q else '' }}">Filter</button>
-        {% if pattern_q %}<a class="nav-btn" href="{{ url_for('qc_index', needs_review=('1' if needs_review else None), not_extracted=('1' if not_extracted else None), awaiting_extraction=('1' if awaiting_extraction else None), reprocessed=('1' if reprocessed else None), has_ditto=('1' if has_ditto else None)) }}">Clear</a>{% endif %}
-      </form>
       <a class="nav-btn" href="{{ url_for('reprocessing') }}" title="Reprocessing queue, before/after record counts and remaining work">Reprocessing queue</a>
     </div>
   </div>
+
+  <form class="pattern-bar" method="get" action="{{ url_for('qc_index') }}" title="Filter pages containing a recurring text pattern in canonical entries">
+    <span class="pattern-bar-label">Pattern filter</span>
+    {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
+    {% if not_extracted %}<input type="hidden" name="not_extracted" value="1">{% endif %}
+    {% if awaiting_extraction %}<input type="hidden" name="awaiting_extraction" value="1">{% endif %}
+    {% if reprocessed %}<input type="hidden" name="reprocessed" value="1">{% endif %}
+    {% if has_ditto %}<input type="hidden" name="has_ditto" value="1">{% endif %}
+    <select class="pattern-select" name="pattern_field" aria-label="Pattern field">
+      <option value="">Any field</option>
+      {% for f in qc_pattern_fields %}
+      <option value="{{ f }}" {{ 'selected' if pattern_field == f else '' }}>{{ f }}</option>
+      {% endfor %}
+    </select>
+    <input class="pattern-input" type="text" name="pattern_q" value="{{ pattern_q or '' }}" placeholder="Text pattern (e.g. 10p.)">
+    <button type="submit" class="nav-btn {{ 'active' if pattern_q else '' }}">Filter</button>
+    {% if pattern_q %}<a class="nav-btn" href="{{ url_for('qc_index', needs_review=('1' if needs_review else None), not_extracted=('1' if not_extracted else None), awaiting_extraction=('1' if awaiting_extraction else None), reprocessed=('1' if reprocessed else None), has_ditto=('1' if has_ditto else None)) }}">Clear</a>{% endif %}
+  </form>
+
+  {% if no_match_q %}
+  <div style="background: var(--brick-bg); color: var(--brick); border: 1px solid var(--border); padding: 10px 14px; margin-bottom: 16px; font-size: 13px;">
+    No pages matched <code>{{ no_match_q }}</code>{% if no_match_field %} in <strong>{{ no_match_field }}</strong>{% else %} in any field{% endif %}. Showing all pages instead.
+  </div>
+  {% endif %}
 
   <div class="qc-layout">
 
